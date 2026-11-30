@@ -5,7 +5,23 @@ import { ID, MATS } from './sim/materials.js';
 import { FIRE, SMOKE, stateAt } from './sim/tables.js';
 import { passPairs, sx, CONTACT, DEV_DEFAULT, ELECTRODE, G, HEATER, INJECTOR, INVERTER, LP, PLUG, PUMP, SENSE_C, SENSE_P, SENSE_T, SWITCH, VALVE, WIRE, bid, bodies, ddir, dset, fan, gate, life, lit, open, ox, st, type } from './sim/grid.js';
 import { made } from './sim/reactions.js';
-import { nFast, nX, nY } from './sim/neutrons.js';
+import { flux, nFast, nX, nY } from './sim/neutrons.js';
+
+// The reactor reading: how many neutrons there really are, and whether the chain reaction is growing.
+// k is neutrons born from fission for each one lost; a doubling or halving time is how fast the real number changes.
+function reactorText() {
+  const real = G.nCount * G.nW;
+  if (!G.nCount) return '';
+  const n = real >= 1e9 ? (real / 1e9).toFixed(1) + ' billion' : real >= 1e6 ? (real / 1e6).toFixed(1) + ' million' : real >= 1e4 ? Math.round(real / 1e3) + ' thousand' : Math.round(real) + '';
+  const k = flux.lost > 0.5 ? flux.born / flux.lost : 0, r = flux.rate * 60;
+  const secs = v => { const t = Math.LN2 / Math.abs(v); return t < 1 ? t.toFixed(2) + ' s' : t < 10 ? t.toFixed(1) + ' s' : Math.round(t) + ' s'; };
+  let state;
+  if (!flux.born) state = 'no chain reaction';
+  else if (k > 1.03 && r > 0.1) state = 'supercritical (k ' + k.toFixed(2) + '), doubling every ' + secs(r);
+  else if (k < 0.97) state = 'subcritical (k ' + k.toFixed(2) + ')' + (r < -0.1 ? ', halving every ' + secs(r) : ', kept going by a source');
+  else state = 'critical (k ' + k.toFixed(2) + '), steady';
+  return n + ' neutrons · ' + state + ' · ';
+}
 import { FX, FY, P, temp } from './sim/flow.js';
 import { bodiesAt, removeBody } from './sim/parts.js';
 import { grab, jointNear, jointPoint, jrecs, longAxis, makeJoint, movePart, removeJoint, setJointKind, setMotor, setSpring, snapPoint, springEnds, ungrab } from './sim/joints.js';
@@ -1435,8 +1451,8 @@ function frame() {
         const wt = massShare(i), nm = alloyName(type[i], so, wt);
         what = (st[i] === LIQUID ? 'Molten ' + nm.toLowerCase() : nm) + ' (' + pct(wt) + ' ' + MATS[so].name.toLowerCase() + ')';
       }
-      readoutEl.textContent = (G.nCount ? G.nCount + ' neutrons \u00b7 ' : '') + over + what + burnt + ' · ' + Math.round(temp[i]) + ' °C' + p;
-    } else readoutEl.textContent = G.nCount ? G.nCount + ' neutrons' : ' ';
+      readoutEl.textContent = reactorText() + over + what + burnt + ' · ' + Math.round(temp[i]) + ' °C' + p;
+    } else readoutEl.textContent = reactorText().replace(/ · $/, '') || ' ';
   }
   requestAnimationFrame(frame);
 }

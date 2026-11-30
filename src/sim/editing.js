@@ -4,7 +4,7 @@ import { ID, MATS } from './materials.js';
 import { FIRE, stateAt } from './tables.js';
 import { sx, taken, CONTACT, DEV_DEFAULT, ELECTRODE, G, HEATER, INJECTOR, INVERTER, PLUG, PUMP, Pref, SENSE_T, SWITCH, VALVE, WIRE, aux, bid, bodies, clearCell, ddir, dset, fan, gate, lat, life, st, type, world } from './grid.js';
 import { burn, made } from './reactions.js';
-import { emit } from './neutrons.js';
+import { emit, emitOne } from './neutrons.js';
 import { P, temp } from './flow.js';
 import { setSolute } from './alloys.js';
 import { letPass, makeBody, partCovers, placeBody, removeBody } from './parts.js';
@@ -198,7 +198,7 @@ export function paint(cx, cy, tool, r, matId, solid, alloy) {
         else if (MATS[type[i]].burn.at < 1100) temp[i] = Math.max(temp[i], MATS[type[i]].burn.at + 80);   // a match cannot light thermite
       }
     } else if (m && m.special === 'neutron') {
-      if (Math.random() < 0.3) emit(x, y, true);
+      if (Math.random() < 0.3) emitOne(x, y, true);
     } else if (tool === 'part') {
       if (s !== STATIC && !draft[i]) { draft[i] = m.id; strokeCells.push(i); }
     } else if (ms === STATIC) {

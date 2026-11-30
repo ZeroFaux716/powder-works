@@ -13,6 +13,7 @@ export const G = {
   lpCells: [],   // liquid cells holding squeezed pressure this frame
   nextId: 1,   // next part id
   nCount: 0,   // neutrons in flight
+  nW: 1,       // real neutrons each one followed stands for (see neutrons.js)
   nextJointId: 1,   // next joint id
   grabBase: null,   // body a dragged part is pulled towards
   madeNews: null,   // the latest newly made compound, for the status line

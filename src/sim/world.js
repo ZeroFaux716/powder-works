@@ -6,7 +6,7 @@ import { CHEMV, CPDI, IGN, MELT, PARTRX, RAD, RX } from './tables.js';
 import { G, LP, Pref, aux, passPairs, sol, sx, sh, taken, bid, bodies, clearCell, ddir, dset, fan, gate, lat, life, lit, ox, st, stamp, type, world } from './grid.js';
 import { burn, chemCompound, chemReact, cpdReact, detach, need, phase, react, smolder, wetReact } from './reactions.js';
 import { electric } from './electrics.js';
-import { nDX, nDY, nFast, nLife, nX, nY, radiate, stepNeutrons } from './neutrons.js';
+import { nDX, nDY, nFast, nLife, nX, nY, radiate, resetFlux, stepNeutrons } from './neutrons.js';
 import { updateCell } from './cells.js';
 import { FX, FY, P, advectAir, diffuseHeat, diffusePressure, liquidPressure, temp } from './flow.js';
 import { physicsStep, rebuildGround, spawn } from './parts.js';
@@ -20,7 +20,7 @@ export let tick = 0, cur = 1;
 export function snapshot() {
   return {
     fan: fan.slice(), dset: dset.slice(), gate: gate.slice(), ddir: ddir.slice(), fx: FX.slice(), fy: FY.slice(), type: type.slice(), st: st.slice(), temp: temp.slice(), life: life.slice(), aux: aux.slice(), lat: lat.slice(), need: need.slice(), sol: sol.slice(), sx: sx.slice(), sh: sh.slice(), taken: taken.slice(), ox: ox.slice(), P: P.slice(), bid: bid.slice(), nextId: G.nextId,
-    neutrons: { n: G.nCount, x: nX.slice(0, G.nCount), y: nY.slice(0, G.nCount), dx: nDX.slice(0, G.nCount), dy: nDY.slice(0, G.nCount), fast: nFast.slice(0, G.nCount), life: nLife.slice(0, G.nCount) },
+    neutrons: { w: G.nW, n: G.nCount, x: nX.slice(0, G.nCount), y: nY.slice(0, G.nCount), dx: nDX.slice(0, G.nCount), dy: nDY.slice(0, G.nCount), fast: nFast.slice(0, G.nCount), life: nLife.slice(0, G.nCount) },
     bodies: Array.from(bodies.values(), rb => {
       const p = rb.b.getPosition(), v = rb.b.getLinearVelocity();
       return {
@@ -45,7 +45,7 @@ export function restore(snap) {
   fan.set(snap.fan); dset.set(snap.dset); gate.set(snap.gate); ddir.set(snap.ddir); FX.set(snap.fx); FY.set(snap.fy);
   G.nextId = snap.nextId;
   const sn = snap.neutrons;
-  G.nCount = sn.n; nX.set(sn.x); nY.set(sn.y); nDX.set(sn.dx); nDY.set(sn.dy); nFast.set(sn.fast); nLife.set(sn.life);
+  G.nCount = sn.n; G.nW = sn.w || 1; nX.set(sn.x); nY.set(sn.y); nDX.set(sn.dx); nDY.set(sn.dy); nFast.set(sn.fast); nLife.set(sn.life);
   for (const d of snap.bodies) {
     const rb = spawn(d.occ.slice(), d.temps.slice(), d.w, d.h, d.ox, d.oy, d.R, d.x, d.y, d.a, d.mat, d.id, d.lats.slice());
     rb.b.setLinearVelocity(planck.Vec2(d.vx, d.vy));
@@ -134,7 +134,7 @@ export function clearAll() {
   passPairs.clear();
   sx.fill(0); taken.fill(0);
   wakeAll();
-  G.nCount = 0;
+  G.nCount = 0; resetFlux();
   LP.fill(0); G.lpCells = []; lit.fill(0);
   fan.fill(0); dset.fill(0); gate.fill(1); ddir.fill(0); FX.fill(0); FY.fill(0);
   type.fill(0); st.fill(0); temp.fill(AMBIENT); life.fill(0); aux.fill(0); lat.fill(0); need.fill(0); ox.fill(1); P.fill(P0); Pref.fill(P0); bid.fill(0); stamp.fill(0);
