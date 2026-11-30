@@ -875,7 +875,49 @@ function describe(m) {
   if (m.gen) text += ' · made from ' + (m.made.from || MATS[ID[m.made.A]].name.toLowerCase() + ' and ' + MATS[ID[m.made.B]].name.toLowerCase() + (m.made.act > 25 ? ' above ' + m.made.act + ' °C' : '')) + ' · properties estimated';
   return text;
 }
-function palDefault() { palInfo.textContent = describe(MATS[curMat]); }
+// the details box: the name in bold, then the facts
+function showInfo(text) {
+  const k = text.indexOf(' · ');
+  palInfo.textContent = '';
+  const b = document.createElement('strong');
+  b.textContent = k < 0 ? text : text.slice(0, k);
+  palInfo.append(b);
+  if (k >= 0) palInfo.append(text.slice(k));
+}
+function describeAlloy(a) {
+  const h = MATS[a.h], so = MATS[a.s];
+  let text = a.name + ' · ' + h.name.toLowerCase() + ' with ' + pct(a.wt) + ' ' + so.name.toLowerCase() + ' by mass · melts at about ' + Math.round(meltWith(a.h, a.x)) + ' °C';
+  text += ' · boils ' + degC(h.boil) + ' · about ' + h.dens + ' g/cm³';
+  if (h.burn) text += ' · burns';
+  if (h.decay || so.decay) text += ' · radioactive: ' + [h, so].filter(m => m.decay).map(m => m.name.toLowerCase() + ' decays, half-life ' + m.decay.half + ' s').join(', ');
+  return text;
+}
+function palDefault() { showInfo(curAlloy ? describeAlloy(curAlloy) : describe(MATS[curMat])); }
+
+// ---------- filters ----------
+// States go by room temperature. Several states at once show any of them; the other filters must all hold.
+const METALS = new Set(['alkali', 'alkaline', 'transition', 'lanthanide', 'actinide', 'post']);
+const STATE_F = ['solid', 'powder', 'liquid', 'gas'];
+const palFilters = new Set();
+function traits(m) {
+  const s = stateAt(m, AMBIENT), n = m.nuc;
+  return {
+    solid: s === STATIC, powder: s === POWDER, liquid: s === LIQUID, gas: s === GAS,
+    metal: METALS.has(m.family), alloy: false, compound: !m.z && !m.special && !m.fixed,
+    burns: !!m.burn, reactive: !!(m.react || m.wet || m.hal || (m.burn && m.burn.self)),
+    nuclear: !!(m.decay || m.warm || (n && (n.fisT || n.sf)))
+  };
+}
+function alloyTraits(a) {
+  const t = traits(MATS[a.h]), u = traits(MATS[a.s]);
+  return Object.assign(t, { alloy: true, metal: true, compound: false, nuclear: t.nuclear || u.nuclear, burns: t.burns || u.burns });
+}
+function passes(t) {
+  const states = STATE_F.filter(f => palFilters.has(f));
+  if (states.length && !states.some(f => t[f])) return false;
+  for (const f of palFilters) if (!STATE_F.includes(f) && !t[f]) return false;
+  return true;
+}
 
 function cpdButton(m) {
   const b = palButton(m, '');
@@ -885,7 +927,8 @@ function cpdButton(m) {
   return b;
 }
 // compounds that have formed in this session, newest last
-const madeEl = document.getElementById('made'), madeHead = document.getElementById('madeHead');
+const madeEl = document.getElementById('made'), madeCpd = document.getElementById('madeCpd');
+const madeAlloys = document.getElementById('madeAlloys'), alloyGroups = document.getElementById('alloyGroups');
 const madeShown = new Set();
 // The compounds discovered so far are kept by the browser between visits (by name, so they survive new
 // versions of the material list), and travel in save files.
@@ -911,10 +954,31 @@ function showMade() {
     if (madeShown.has(id) || !MATS[id].gen) continue;
     madeShown.add(id);
     madeEl.appendChild(cpdButton(MATS[id]));
-    madeHead.hidden = false;
   }
+  madeCpd.hidden = madeShown.size === 0;
+  madeCpd.querySelector('.count').textContent = '(' + madeShown.size + ')';
   rememberMade();
 }
+// forgetting: the buttons go, and so does the browser's memory of them (they come back if made again)
+function forgetCompounds() {
+  for (const id of madeShown) made.delete(id);
+  madeShown.clear(); madeEl.textContent = '';
+  showMade();
+  setHint('Forgot the compounds you had made. Any still on the bench come back.');
+}
+// a group that folds: its header button opens and closes it
+function foldable(g, open) {
+  g.classList.toggle('open', open);
+  const t = g.querySelector('.gtoggle');
+  t.setAttribute('aria-expanded', open ? 'true' : 'false');
+  t.addEventListener('click', () => { const o = !g.classList.contains('open'); g.classList.toggle('open', o); t.setAttribute('aria-expanded', o ? 'true' : 'false'); });
+}
+foldable(madeCpd, true); foldable(madeAlloys, true);
+madeCpd.querySelector('.gclear').addEventListener('click', forgetCompounds);
+madeAlloys.querySelector('.gclear').addEventListener('click', () => {
+  alloysMade.clear(); alloyGroups.textContent = ''; keepAlloys(); countAlloys();
+  setHint('Forgot the alloys you had made.');
+});
 // ---------- alloys you have made ----------
 // Any solid alloy on the bench (cast, frozen, or a part) counts as made. Each kind (Steel, Bronze, "Nickel with
 // 12% copper") gets one button in Made so far, with the make-up it had most recently; it paints and draws parts
@@ -939,22 +1003,61 @@ function alloyButton(a) {
   b.setAttribute('aria-pressed', 'false');
   const sw = document.createElement('span');
   sw.className = 'sw'; sw.style.background = css(alloyColor(a));
-  b.append(sw, a.name + ' ' + pct(a.wt) + ' ' + MATS[a.s].sym);
-  b.title = MATS[a.h].name + ' with ' + pct(a.wt) + ' ' + MATS[a.s].name.toLowerCase() + ' by mass; melts at about ' + Math.round(meltWith(a.h, a.x)) + ' °C';
+  b.append(sw, a.name.includes('%') ? a.name : a.name + ' ' + pct(a.wt) + ' ' + MATS[a.s].sym);
+  const show = () => showInfo(describeAlloy(a));
+  b.addEventListener('pointerenter', show);
+  b.addEventListener('focus', show);
+  b.addEventListener('pointerleave', palDefault);
   b.addEventListener('click', () => { setMat(a.h, alloysMade.get(a.kind) || a); openPalette(false); });
-  return b;
+  // the alloy button with a small button beside it to forget it
+  const item = document.createElement('span');
+  item.className = 'alloyItem';
+  item.dataset.alloyKind = a.kind;
+  const f = document.createElement('button');
+  f.type = 'button'; f.className = 'forget'; f.textContent = '\u00d7';
+  f.title = 'Forget this alloy'; f.setAttribute('aria-label', 'Forget ' + a.name + ' ' + pct(a.wt) + ' ' + MATS[a.s].name.toLowerCase());
+  f.addEventListener('click', () => { alloysMade.delete(a.kind); item.remove(); keepAlloys(); countAlloys(); runSearch(); });
+  item.append(b, f);
+  item.alloy = a;
+  return item;
+}
+function keepAlloys() {
+  try { localStorage.setItem(ALLOYS_KEY, JSON.stringify([...alloysMade.values()].map(v => [MATS[v.h].key, MATS[v.s].key, v.x]))); } catch (e) {}
+}
+// alloys sit in one group per main metal ("Iron · 3 mixes"), folded when there are more than a few
+function alloyGroup(h) {
+  let g = alloyGroups.querySelector('[data-host="' + h + '"]');
+  if (g) return g;
+  g = document.createElement('div');
+  g.className = 'mgroup sub'; g.dataset.host = h;
+  g.innerHTML = '<div class="ghead"><button type="button" class="gtoggle"></button></div><div class="items compounds"></div>';
+  foldable(g, true);
+  // keep the groups in order of the metal's name
+  const after = [...alloyGroups.children].find(o => MATS[+o.dataset.host].name > MATS[h].name);
+  alloyGroups.insertBefore(g, after || null);
+  return g;
+}
+function countAlloys() {
+  for (const g of [...alloyGroups.children]) {
+    const n = g.querySelectorAll('.alloyItem').length;
+    if (!n) { g.remove(); continue; }
+    const t = g.querySelector('.gtoggle');
+    t.textContent = MATS[+g.dataset.host].name + ' · ' + n + (n === 1 ? ' mix' : ' mixes');
+    if (!g.dataset.seen && n > 3) { g.classList.remove('open'); t.setAttribute('aria-expanded', 'false'); g.dataset.seen = '1'; }
+  }
+  madeAlloys.hidden = alloysMade.size === 0;
+  madeAlloys.querySelector('.count').textContent = '(' + alloysMade.size + ')';
 }
 function addAlloy(a, quiet) {
   a.kind = a.name.startsWith(MATS[a.h].name + ' with') ? alloyKey(a) : a.name;
   const old = alloysMade.get(a.kind);
   if (old && Math.abs(old.x - a.x) < 0.1 * old.x) return false;
   alloysMade.set(a.kind, a);
-  const btn = madeEl.querySelector('[data-alloy-kind="' + CSS.escape(a.kind) + '"]'), nb = alloyButton(a);
-  nb.dataset.alloyKind = a.kind;
-  if (btn) btn.replaceWith(nb); else madeEl.appendChild(nb);
-  madeHead.hidden = false;
+  const btn = alloyGroups.querySelector('[data-alloy-kind="' + CSS.escape(a.kind) + '"]'), nb = alloyButton(a);
+  if (btn) btn.replaceWith(nb); else alloyGroup(a.h).querySelector('.items').appendChild(nb);
+  countAlloys();
   if (curAlloy && curAlloy.kind === a.kind) setMat(a.h, a);
-  try { localStorage.setItem(ALLOYS_KEY, JSON.stringify([...alloysMade.values()].map(v => [MATS[v.h].key, MATS[v.s].key, v.x]))); } catch (e) {}
+  keepAlloys();
   if (!old && !quiet) setHint('New alloy: ' + a.name + ' (' + pct(a.wt) + ' ' + MATS[a.s].name.toLowerCase() + '). It is in Materials under Made so far.');
   return !old;
 }
@@ -988,7 +1091,7 @@ function palButton(m, text) {
   b.setAttribute('aria-label', m.name);
   b.setAttribute('aria-pressed', 'false');
   if (text) b.textContent = text;
-  const show = () => { palInfo.textContent = describe(m); };
+  const show = () => showInfo(describe(m));
   b.addEventListener('pointerenter', show);
   b.addEventListener('focus', show);
   b.addEventListener('pointerleave', palDefault);
@@ -1028,14 +1131,15 @@ function palButton(m, text) {
 const palSearch = document.getElementById('palSearch');
 let palBest = null;
 function runSearch() {
-  const q = palSearch.value.trim().toLowerCase();
+  const q = palSearch.value.trim().toLowerCase(), filtering = palFilters.size > 0;
   const tiles = palette.querySelectorAll('[data-pal]');
   palBest = null;
-  let bestScore = 0;
+  let bestScore = 0, shown = 0;
   tiles.forEach(b => {
     const m = MATS[+b.dataset.pal];
-    let score = 0;
-    if (q) {
+    let score = q ? 0 : 1;
+    if (filtering && !passes(traits(m))) score = -1;
+    else if (q) {
       const name = m.name.toLowerCase(), sym = m.sym.toLowerCase();
       if (m.z && sym === q) score = 6;
       else if (m.z && String(m.z) === q) score = 5;
@@ -1048,13 +1152,40 @@ function runSearch() {
     }
     b.classList.toggle('hit', score > 0);
     b.classList.remove('best');
-    if (score > bestScore) { bestScore = score; palBest = b; }
+    if (score > 0) shown++;
+    if (q && score > bestScore) { bestScore = score; palBest = b; }
   });
+  // alloys: by name, the metals in them, and the filters
+  for (const item of alloyGroups.querySelectorAll('.alloyItem')) {
+    const a = item.alloy, text = (a.name + ' ' + MATS[a.h].name + ' ' + MATS[a.s].name + ' ' + MATS[a.s].sym).toLowerCase();
+    const hit = (!q || text.includes(q)) && (!filtering || passes(alloyTraits(a)));
+    item.classList.toggle('hit', hit);
+    if (hit) shown++;
+  }
+  // only groups with something to show, while searching or filtering
+  const narrowing = q !== '' || filtering;
+  for (const g of alloyGroups.children) g.hidden = narrowing && !g.querySelector('.alloyItem.hit');
+  madeAlloys.hidden = alloysMade.size === 0 || (narrowing && !alloyGroups.querySelector('.alloyItem.hit'));
+  madeCpd.hidden = madeShown.size === 0 || (narrowing && !madeEl.querySelector('.hit'));
   palette.classList.toggle('searching', q !== '');
-  if (palBest) { palBest.classList.add('best'); palInfo.textContent = describe(MATS[+palBest.dataset.pal]); }
-  else if (q) palInfo.textContent = 'Nothing matches "' + palSearch.value.trim() + '". Try a name, a symbol like Fe, or an atomic number.';
+  palette.classList.toggle('filtering', filtering);
+  document.getElementById('palClear').hidden = !filtering;
+  document.getElementById('palNone').hidden = !narrowing || shown > 0;
+  if (palBest) { palBest.classList.add('best'); showInfo(describe(MATS[+palBest.dataset.pal])); }
+  else if (q) showInfo('Nothing matches "' + palSearch.value.trim() + '" · try a name, a symbol like Fe, or an atomic number' + (filtering ? ', or turn off some filters' : ''));
   else palDefault();
 }
+document.querySelectorAll('#palFilters [data-f]').forEach(b => b.addEventListener('click', () => {
+  const f = b.dataset.f, on = !palFilters.has(f);
+  if (on) palFilters.add(f); else palFilters.delete(f);
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  runSearch();
+}));
+document.getElementById('palClear').addEventListener('click', () => {
+  palFilters.clear();
+  document.querySelectorAll('#palFilters [data-f]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  runSearch();
+});
 palSearch.addEventListener('input', runSearch);
 palSearch.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && palBest) { ev.preventDefault(); palBest.click(); }

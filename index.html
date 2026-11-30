@@ -129,12 +129,36 @@
         <button id="palClose" type="button" aria-label="Close materials">&times;</button>
       </div>
       <input id="palSearch" type="search" placeholder="Search: iron, Fe, 26, chloride or NaCl" autocomplete="off" spellcheck="false" aria-label="Search materials">
-      <div id="ptable" class="ptable"></div>
-      <div id="compounds" class="compounds"></div>
-      <p id="madeHead" class="subhead" hidden>Made so far</p>
-      <div id="made" class="compounds"></div>
-      <div id="allcpd" class="compounds all"></div>
-      <p id="palInfo"></p>
+      <div id="palFilters" class="filters" role="group" aria-label="Show only">
+        <button type="button" data-f="solid" aria-pressed="false">Solid</button>
+        <button type="button" data-f="powder" aria-pressed="false">Powder</button>
+        <button type="button" data-f="liquid" aria-pressed="false">Liquid</button>
+        <button type="button" data-f="gas" aria-pressed="false">Gas</button>
+        <span class="gap" aria-hidden="true"></span>
+        <button type="button" data-f="metal" aria-pressed="false">Metal</button>
+        <button type="button" data-f="alloy" aria-pressed="false">Alloy</button>
+        <button type="button" data-f="compound" aria-pressed="false">Compound</button>
+        <button type="button" data-f="burns" aria-pressed="false">Flammable</button>
+        <button type="button" data-f="reactive" aria-pressed="false">Reactive</button>
+        <button type="button" data-f="nuclear" aria-pressed="false">Radioactive</button>
+        <button id="palClear" type="button" class="clear" hidden>Show all</button>
+      </div>
+      <div id="palInfo" aria-live="polite"></div>
+      <div class="palScroll">
+        <div id="ptable" class="ptable"></div>
+        <div id="compounds" class="compounds"></div>
+        <div id="madeCpd" class="mgroup open" hidden>
+          <div class="ghead"><button type="button" class="gtoggle" aria-expanded="true">Compounds made <span class="count"></span></button><button type="button" class="gclear">Forget all</button></div>
+          <div id="made" class="items compounds"></div>
+        </div>
+        <div id="madeAlloys" class="mgroup open" hidden>
+          <div class="ghead"><button type="button" class="gtoggle" aria-expanded="true">Alloys made <span class="count"></span></button><button type="button" class="gclear">Forget all</button></div>
+          <div id="alloyGroups" class="items"></div>
+        </div>
+        <p id="allHead" class="subhead">Every other compound</p>
+        <div id="allcpd" class="compounds all"></div>
+        <p id="palNone" class="note" hidden>Nothing matches.</p>
+      </div>
     </section>
     <section id="stamps" hidden aria-label="Stamps">
       <div class="ins-head">
