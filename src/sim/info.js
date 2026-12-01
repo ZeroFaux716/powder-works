@@ -66,10 +66,10 @@ export function jointInfo(rec) {
   const j = rec.j, out = [];
   const loadN = (rec.load || 0) * MASS_SCALE;
   if (rec.kind === 'hinge' || rec.kind === 'motor') {
-    const ang = -j.getJointAngle() * 180 / Math.PI, spd = j.getJointSpeed();
+    const ang = j.getJointAngle() * 180 / Math.PI, spd = j.getJointSpeed();
     out.push(q('angle', 'Angle', ((ang % 360) + 360) % 360, '°', 0, rec.B ? 'between the two parts, from how they were joined' : 'turned from where it was pinned'));
     out.push(q('turns', 'Turns', ang / 360, '', 1));
-    out.push(q('rpm', 'Speed', -spd * RPM, 'rpm', 1, 'clockwise is positive'));
+    out.push(q('rpm', 'Speed', spd * RPM, 'rpm', 1, 'clockwise is positive'));
     if (rec.kind === 'motor') {
       const torque = Math.abs(j.getMotorTorque(1 / DT)) * MASS_SCALE, max = rec.strength * MASS_SCALE;
       out.push(q('set', 'Set to', rec.spin * RPM, 'rpm', 1));
@@ -91,6 +91,20 @@ export function jointInfo(rec) {
   }
   out.push(q('load', 'Load', loadN, 'N', 0));
   if (rec.cap) out.push(q('loadpct', 'Of its limit', 100 * rec.load / rec.cap, '%', 0));
+  return out;
+}
+
+// A gear or belt: how fast each side turns, and how hard the link is pushing
+export function linkInfo(L) {
+  const out = [], sp = J => J.kind === 'slider' ? J.j.getJointSpeed() / S : J.j.getJointSpeed() * RPM;
+  const unit = J => J.kind === 'slider' ? 'cells/s' : 'rpm';
+  if (L.J1.j && L.J2.j) {
+    out.push(q('s1', 'First', sp(L.J1), unit(L.J1), 1, L.J1.kind === 'slider' ? 'slides' : 'clockwise is positive'));
+    out.push(q('s2', 'Second', sp(L.J2), unit(L.J2), 1));
+  }
+  const loadN = (L.load || 0) * MASS_SCALE;
+  out.push(q('load', 'Push', loadN, 'N', 0, L.kind === 'gear' ? 'between the teeth' : 'along the belt'));
+  if (L.cap) out.push(q('loadpct', 'Of its limit', 100 * L.load / L.cap, '%', 0));
   return out;
 }
 

@@ -9,7 +9,7 @@ import { AMBIENT, GAS, H, LIQUID, NONE, P0, PART, POWDER, S, SOL, W } from './co
 import { G, aux, bid, bodies, clearCell, ddir, dset, fan, gate, lat, life, ox, passPairs, sh, sol, st, sx, type } from './grid.js';
 import { P, temp } from './flow.js';
 import { letPass, partCovers, placeBody, removeBody, spawn } from './parts.js';
-import { buildJoint, jrecs, springEnds } from './joints.js';
+import { buildJoint, jrecs, links, makeLink, springEnds } from './joints.js';
 import { solute } from './alloys.js';
 import { wakeAll } from './sleep.js';
 
@@ -23,7 +23,7 @@ export function copyRegion(x0, y0, x1, y1, ids) {
   if (x0 > x1) [x0, x1] = [x1, x0];
   if (y0 > y1) [y0, y1] = [y1, y0];
   x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W - 1, x1); y1 = Math.min(H - 1, y1);
-  const clip = { v: CLIP_VERSION, w: x1 - x0 + 1, h: y1 - y0 + 1, cells: [], devs: [], parts: [], joints: [], pass: [] };
+  const clip = { v: CLIP_VERSION, w: x1 - x0 + 1, h: y1 - y0 + 1, cells: [], devs: [], parts: [], joints: [], pass: [], links: [] };
   const picked = new Set();
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
     const i = y * W + x, s = st[i];
@@ -52,8 +52,10 @@ export function copyRegion(x0, y0, x1, y1, ids) {
     clip.parts.push({ X: r4(p.x / S - x0), Y: r4(p.y / S - y0), a: r4(rb.b.getAngle()), w: rb.w, h: rb.h, ox: rb.ox, oy: rb.oy, R: rb.R, mat: rb.mat, sol: rb.sol || 0, sx: rb.sx || 0,
       occ: Array.from(rb.occ), temps, lats });
   }
+  const jindex = new Map();
   for (const rec of jrecs) {
     if (!index.has(rec.A.id) || (rec.B && !index.has(rec.B.id))) continue;
+    jindex.set(rec, clip.joints.length);
     const A = index.get(rec.A.id), B = rec.B ? index.get(rec.B.id) : -1;
     const jd = { kind: rec.kind, A, B, la: [r4(rec.localA.x / S), r4(rec.localA.y / S)], lb: null, wb: null, axis: rec.axis ? [r4(rec.axis.x), r4(rec.axis.y)] : null,
       spin: rec.spin, strength: rec.strength, hz: rec.hz, damp: rec.damp, len: rec.len };
@@ -63,6 +65,7 @@ export function copyRegion(x0, y0, x1, y1, ids) {
     }
     clip.joints.push(jd);
   }
+  for (const L of links) if (jindex.has(L.J1) && jindex.has(L.J2)) clip.links.push({ kind: L.kind, a: jindex.get(L.J1), b: jindex.get(L.J2), ratio: L.ratio });
   for (const k of passPairs) {
     const a = Math.floor(k / 65536), b = k % 65536;
     if (index.has(a) && index.has(b)) clip.pass.push([index.get(a), index.get(b)]);
@@ -133,6 +136,8 @@ export function mirrorClip(clip) {
     if (j.axis) j.axis[0] = -j.axis[0];
     j.spin = -j.spin;
   }
+  // a rack and pinion mirrored: its wheel turns the other way for the same slide, so it becomes a "belt"
+  for (const L of clip.links || []) if ((clip.joints[L.a].kind === 'slider') !== (clip.joints[L.b].kind === 'slider')) L.kind = L.kind === 'gear' ? 'belt' : 'gear';
   return clip;
 }
 // Mirrored top to bottom: mirrored left to right, then half a turn.
@@ -173,8 +178,10 @@ export function pasteClip(clip, x0, y0) {
     }
     made.push(rb);
   }
+  const jmade = [];
   for (const jd of clip.joints) {
     const A = made[jd.A], B = jd.B >= 0 ? made[jd.B] : null;
+    jmade.push(null);
     if (!A || (jd.B >= 0 && !B)) continue;
     const rec = { id: G.nextJointId++, kind: jd.kind, A, B, axis: jd.axis ? planck.Vec2(jd.axis[0], jd.axis[1]) : null, spin: jd.spin, strength: jd.strength, j: null, anchorBody: null,
       hz: jd.hz, damp: jd.damp, len: jd.len };
@@ -182,7 +189,9 @@ export function pasteClip(clip, x0, y0) {
     if (jd.kind === 'spring') buildJoint(rec, a, B ? B.b.getWorldPoint(planck.Vec2(jd.lb[0] * S, jd.lb[1] * S)) : planck.Vec2((x0 + jd.wb[0]) * S, (y0 + jd.wb[1]) * S));
     else buildJoint(rec, a);
     jrecs.push(rec);
+    jmade[jmade.length - 1] = rec;
   }
+  for (const ld of clip.links || []) if (jmade[ld.a] && jmade[ld.b]) makeLink(ld.kind, jmade[ld.a], jmade[ld.b], ld.ratio);
   for (const [a, b] of clip.pass) if (made[a] && made[b]) letPass(made[a].id, made[b].id);
   wakeAll();
   return made;

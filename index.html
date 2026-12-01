@@ -113,6 +113,8 @@
     <button type="button" data-tool="hinge" aria-pressed="false"><span class="sw round" style="border-color:#f5d76e"></span>Hinge<span class="key">8</span></button>
     <button type="button" data-tool="motor" aria-pressed="false"><span class="sw round" style="border-color:#6ee0f5"></span>Motor<span class="key">9</span></button>
     <button type="button" data-tool="weld" aria-pressed="false"><span class="sw" style="border-color:#f08a5d"></span>Weld<span class="key">X</span></button>
+    <button type="button" data-tool="gear" aria-pressed="false" title="Click two hinges, motors or sliders: the second turns the other way"><span class="sw glyph" aria-hidden="true" style="color:#d9a441">&#x2699;</span>Gear<span class="key">N</span></button>
+    <button type="button" data-tool="belt" aria-pressed="false" title="Click two hinges or motors: the second turns the same way"><span class="sw glyph" aria-hidden="true" style="color:#8fb4d9">&#x221E;</span>Belt<span class="key">D</span></button>
     <button type="button" data-tool="slider" aria-pressed="false"><span class="sw track" style="border-color:#f29bd0"></span>Slider<span class="key">S</span></button>
     <button type="button" data-tool="spring" aria-pressed="false"><span class="sw round" style="border-color:#9be37a"></span>Spring<span class="key">G</span></button>
     <div class="brush">
@@ -188,6 +190,15 @@
         <button type="button" data-kind="hinge" aria-pressed="false">Hinge</button>
         <button type="button" data-kind="motor" aria-pressed="false">Motor</button>
         <button type="button" data-kind="weld" aria-pressed="false">Weld</button>
+      </div>
+      <div id="insLink" class="fields" hidden>
+        <div id="insLinkKind" class="seg" role="group" aria-label="Link type">
+          <button type="button" data-link="gear" aria-pressed="false">Gear</button>
+          <button type="button" data-link="belt" aria-pressed="false">Belt</button>
+        </div>
+        <label id="insRatioLabel" for="insRatio">Ratio</label>
+        <input id="insRatio" type="text" inputmode="decimal" autocomplete="off">
+        <p id="insRatioNote" class="note"></p>
       </div>
       <div id="insMotor" class="fields">
         <label for="insSpeedNum">Speed, rpm <span id="insSpeedVal"></span></label>

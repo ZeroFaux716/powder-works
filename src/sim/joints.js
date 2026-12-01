@@ -9,7 +9,64 @@ import { liftBody, placeBody } from './parts.js';
 // Hinges and motors pin A to B at a point; sliders let A move only along a straight track.
 export const jrecs = [];
 
+// ---------- gears and belts ----------
+// A link ties two hinges, motors or sliders together so they move in step: a gear turns the second one
+// the other way, a belt turns it the same way, and a slider linked to a turning part is a rack and pinion.
+// ratio: how many turns the first makes for one turn of the second (for a slider, the length in cells it
+// moves for one turn). The engine's gear joint does the work: coordinate1 + r * coordinate2 stays fixed.
+export const links = [];
+export const linkable = rec => rec && (rec.kind === 'hinge' || rec.kind === 'motor' || rec.kind === 'slider');
+// the engine's ratio from ours (for a slider, from cells per turn to metres per radian)
+function engineRatio(L) {
+  const s1 = L.J1.kind === 'slider', s2 = L.J2.kind === 'slider';
+  const turn = 2 * Math.PI;
+  let r = L.ratio;
+  if (s1 && !s2) r = L.ratio * S / turn;         // cells per turn -> metres per radian
+  else if (!s1 && s2) r = turn / (L.ratio * S);
+  else if (s1 && s2) r = L.ratio;
+  return L.kind === 'belt' ? -r : r;
+}
+export function buildLink(L) {
+  if (L.j || !L.J1.j || !L.J2.j || !linkable(L.J1) || !linkable(L.J2)) return;
+  L.j = world.createJoint(planck.GearJoint({ collideConnected: true }, L.J1.j.getBodyB(), L.J2.j.getBodyB(), L.J1.j, L.J2.j, engineRatio(L)));
+  L.J1.A.b.setAwake(true); L.J2.A.b.setAwake(true);
+}
+export function dropLink(L) {
+  if (L.j) { world.destroyJoint(L.j); L.j = null; }
+}
+export function makeLink(kind, J1, J2, ratio) {
+  if (!linkable(J1) || !linkable(J2) || J1 === J2) return null;
+  const L = { id: G.nextJointId++, kind, J1, J2, ratio: ratio || defaultRatio(J1, J2), j: null, load: 0, cap: 0 };
+  links.push(L);
+  buildLink(L);
+  return L;
+}
+export function removeLink(L) {
+  const k = links.indexOf(L);
+  if (k < 0) return;
+  dropLink(L);
+  links.splice(k, 1);
+}
+export function setLinkRatio(L, ratio) {
+  if (!(ratio > 0)) return;
+  L.ratio = ratio;
+  dropLink(L); buildLink(L);
+}
+// Gears and belts start from the sizes of the two parts: a small wheel turns a big one slower.
+// A rack moves as far per turn as the edge of the wheel driving it.
+// a part's size as a wheel: the radius of a disc of the same area, in cells
+export function wheelR(rb) { let n = 0; for (const o of rb.occ) n += o; return Math.max(0.5, Math.sqrt(n / Math.PI)); }
+export function defaultRatio(J1, J2) {
+  const r1 = wheelR(J1.A), r2 = wheelR(J2.A);
+  if (J1.kind === 'slider' && J2.kind !== 'slider') return Math.round(2 * Math.PI * r2 * 10) / 10;
+  if (J2.kind === 'slider' && J1.kind !== 'slider') return Math.round(2 * Math.PI * r1 * 10) / 10;
+  if (J1.kind === 'slider') return 1;
+  return Math.round(r2 / r1 * 100) / 100 || 1;
+}
+const linksOf = rec => links.filter(L => L.J1 === rec || L.J2 === rec);
+
 export function dropJoint(rec) {
+  for (const L of linksOf(rec)) dropLink(L);     // (an engine gear joint must go before the joints it ties)
   if (rec.anchorBody) { world.destroyBody(rec.anchorBody); rec.anchorBody = null; }
   else if (rec.j) world.destroyJoint(rec.j);
   rec.j = null;
@@ -38,14 +95,17 @@ export function buildJoint(rec, anchor, anchorB) {
     // a weld locks two parts (or a part and the background) together at their angle when it was made
     rec.j = world.createJoint(planck.WeldJoint({ collideConnected: false }, rec.A.b, other, anchor));
   } else {
+    // the fixed side (the background or part B) comes first and the part second, as the engine expects:
+    // its gear joints only take hold of a hinge's second body
     rec.j = world.createJoint(planck.RevoluteJoint({
       collideConnected: false, enableMotor: rec.kind === 'motor',
-      motorSpeed: -rec.spin, maxMotorTorque: Math.min(rec.strength, 1e12)
-    }, rec.A.b, other, anchor));
+      motorSpeed: rec.spin, maxMotorTorque: Math.min(rec.strength, 1e12)
+    }, other, rec.A.b, anchor));
   }
   rec.localA = rec.A.b.getLocalPoint(anchor);
   rec.localB = rec.B ? rec.B.b.getLocalPoint(anchor) : null;
   rec.A.b.setAwake(true);
+  for (const L of linksOf(rec)) buildLink(L);
 }
 
 export function makeJoint(kind, A, B, anchor, axis) {
@@ -60,6 +120,7 @@ export function makeJoint(kind, A, B, anchor, axis) {
 export function removeJoint(rec) {
   const k = jrecs.indexOf(rec);
   if (k < 0) return;
+  for (const L of linksOf(rec)) removeLink(L);
   dropJoint(rec);
   jrecs.splice(k, 1);
 }
@@ -67,14 +128,15 @@ export function removeJoint(rec) {
 export function setJointKind(rec, kind) {
   if (rec.kind === 'slider' || kind === 'slider' || rec.kind === 'spring' || kind === 'spring' || rec.kind === kind) return;
   if (kind === 'weld' || rec.kind === 'weld') {
-    // a different joint altogether: rebuild it where it is
+    // a different joint altogether: rebuild it where it is (a weld cannot turn, so its gears and belts go)
+    if (kind === 'weld') for (const L of linksOf(rec)) removeLink(L);
     const anchor = rec.A.b.getWorldPoint(rec.localA);
     dropJoint(rec); rec.kind = kind; buildJoint(rec, anchor);
     return;
   }
   rec.kind = kind;
   rec.j.enableMotor(kind === 'motor');
-  rec.j.setMotorSpeed(-rec.spin);
+  rec.j.setMotorSpeed(rec.spin);
   rec.j.setMaxMotorTorque(Math.min(rec.strength, 1e12));
   rec.A.b.setAwake(true);
 }
@@ -91,7 +153,7 @@ export function setSpring(rec, hz, damp, len) {
 export function setMotor(rec, spin, strength) {
   rec.spin = spin; rec.strength = strength;
   if (rec.kind !== 'motor') return;
-  rec.j.setMotorSpeed(-spin);
+  rec.j.setMotorSpeed(spin);
   rec.j.setMaxMotorTorque(Math.min(strength, 1e12));     // "inf" is stored as given, the engine gets a huge finite number
   rec.A.b.setAwake(true);
 }

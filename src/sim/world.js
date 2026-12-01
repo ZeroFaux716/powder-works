@@ -13,7 +13,7 @@ import { physicsStep, rebuildGround, spawn } from './parts.js';
 import { scanChunks, wakeAll } from './sleep.js';
 import { meltOf } from './alloys.js';
 import { checkJoints } from './strength.js';
-import { buildJoint, jrecs } from './joints.js';
+import { buildJoint, jrecs, links, makeLink } from './joints.js';
 
 export let tick = 0, cur = 1;
 // ---------- snapshots for Play and Rewind ----------
@@ -33,6 +33,7 @@ export function snapshot() {
       axis: r.axis ? [r.axis.x, r.axis.y] : null, spin: r.spin, strength: r.strength,
       hz: r.hz, damp: r.damp, len: r.len, lb: r.localB ? [r.localB.x, r.localB.y] : null, wb: r.worldB ? [r.worldB.x, r.worldB.y] : null
     })),
+    links: links.map(L => ({ kind: L.kind, a: jrecs.indexOf(L.J1), b: jrecs.indexOf(L.J2), ratio: L.ratio })),
     pass: [...passPairs]
   };
 }
@@ -53,8 +54,10 @@ export function restore(snap) {
     rb.foot = d.foot.slice(); rb.footK = d.footK.slice();
     rb.sol = d.sol || 0; rb.sx = d.sx || 0;
   }
+  const made = [];
   for (const jd of snap.joints) {
     const A = bodies.get(jd.A), B = jd.B ? bodies.get(jd.B) : null;
+    made.push(null);
     if (!A) continue;
     const rec = { id: G.nextJointId++, kind: jd.kind, A, B, axis: jd.axis ? planck.Vec2(jd.axis[0], jd.axis[1]) : null, spin: jd.spin, strength: jd.strength, j: null, anchorBody: null,
       hz: jd.hz, damp: jd.damp, len: jd.len };
@@ -63,7 +66,9 @@ export function restore(snap) {
       buildJoint(rec, A.b.getWorldPoint(planck.Vec2(jd.lx, jd.ly)), B ? B.b.getWorldPoint(planck.Vec2(jd.lb[0], jd.lb[1])) : planck.Vec2(jd.wb[0], jd.wb[1]));
     } else buildJoint(rec, A.b.getWorldPoint(planck.Vec2(jd.lx, jd.ly)));
     jrecs.push(rec);
+    made[made.length - 1] = rec;
   }
+  for (const ld of snap.links || []) if (made[ld.a] && made[ld.b]) makeLink(ld.kind, made[ld.a], made[ld.b], ld.ratio);   // (none before 0.19)
   for (const k of snap.pass || []) passPairs.add(k);   // (saves from before 0.3 have none)
   wakeAll();
   G.groundDirty = true;
@@ -130,7 +135,7 @@ export function clearAll() {
   G.ground = world.createBody();
   G.grabBase = null;
   bodies.clear();
-  jrecs.length = 0;
+  jrecs.length = 0; links.length = 0;
   passPairs.clear();
   sx.fill(0); taken.fill(0);
   wakeAll();

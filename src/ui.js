@@ -24,11 +24,11 @@ function reactorText() {
 }
 import { FX, FY, P, temp } from './sim/flow.js';
 import { bodiesAt, removeBody } from './sim/parts.js';
-import { grab, jointNear, jointPoint, jrecs, longAxis, makeJoint, movePart, removeJoint, setJointKind, setMotor, setSpring, snapPoint, springEnds, ungrab } from './sim/joints.js';
+import { grab, jointNear, jointPoint, jrecs, linkable, links, wheelR, longAxis, makeJoint, makeLink, movePart, removeJoint, removeLink, setJointKind, setLinkRatio, setMotor, setSpring, snapPoint, springEnds, ungrab } from './sim/joints.js';
 import { restore, snapshot, step } from './sim/world.js';
 import { alloyName, massOf, massShare, meltWith, pct, solute } from './sim/alloys.js';
 import { isBrittle, partStrength } from './sim/strength.js';
-import { MASS_SCALE, fmt, jointInfo, partInfo } from './sim/info.js';
+import { MASS_SCALE, fmt, jointInfo, linkInfo, partInfo } from './sim/info.js';
 import { addBody, cellsRect, draft, finishPart, floodRegion, lineCells, makePart, paint, passedLast } from './sim/editing.js';
 import { loadPreset } from './sim/scenes.js';
 import { clipJoints, clipPicture, cloneClip, copyRegion, cutRegion, mirrorClip, mirrorClipV, pasteClip, turnClip } from './sim/clip.js';
@@ -44,7 +44,7 @@ const px = img.data;
 const shade = new Int8Array(N);
 for (let i = 0; i < N; i++) shade[i] = (Math.random() * 16 | 0) - 8;
 const BG = MATS[0].color;
-const JCOL = { hinge: '#f5d76e', motor: '#6ee0f5', slider: '#f29bd0', spring: '#9be37a', weld: '#f08a5d' };
+const JCOL = { hinge: '#f5d76e', motor: '#6ee0f5', slider: '#f29bd0', spring: '#9be37a', weld: '#f08a5d', gear: '#d9a441', belt: '#8fb4d9' };
 const SEL = '#f2a33a';
 const HINTS = {
   components: 'Press Play. A pump fills the high tank until the water touches a sensor; electrodes split water (switch on); a heat sensor keeps a pot at 90 °C; a spring relief valve vents a heated chamber (switch on).',
@@ -77,6 +77,8 @@ const TOOL_HINTS = {
   move: 'Drag a part to move it. Q and E or the mouse wheel turn it. Click a joint to edit it.',
   hinge: 'Click where two parts meet to pin them, or on one part to pin it to the background. Snaps to centres and joints.',
   motor: 'Click a part to drive it around that point. Click an existing joint to edit it.',
+  gear: 'Click a hinge, motor or slider, then another: they move in step, the second turning the other way. A slider and a wheel make a rack and pinion.',
+  belt: 'Click a hinge or motor, then another: they turn in step, the same way round.',
   weld: 'Click where two parts meet to fix them together, or on one part to fix it to the background. They stay at the angle they are now.',
   slider: 'Press on a part and drag along the direction it should travel. A short click uses its long side.',
   spring: 'Press on a part and drag to where the other end goes: another part, or empty background. Click its middle with Move to set stiffness and length.',
@@ -331,9 +333,11 @@ function readings() {
   if (!sel) return null;
   if (sel.rb) return partInfo(sel.rb, jrecs.filter(r => r.A === sel.rb || r.B === sel.rb), partName);
   if (sel.rec && sel.rec.j) return jointInfo(sel.rec);
+  if (sel.link) return linkInfo(sel.link);
   return null;
 }
 function defaultGraph() {
+  if (sel.link) return 's2';
   if (sel.rec) return sel.rec.kind === 'slider' ? 'vel' : sel.rec.kind === 'spring' ? 'force' : 'rpm';
   return jrecs.some(r => (r.A === sel.rb || r.B === sel.rb) && (r.kind === 'hinge' || r.kind === 'motor') && !r.B) ? 'spin' : 'speed';
 }
@@ -432,10 +436,79 @@ function jointSub(rec) {
   return l ? what + ' · ' + l : what;
 }
 const loadText = rec => rec.cap ? 'load ' + Math.round(100 * rec.load / rec.cap) + '% of what its pins can take' : '';
+// ---------- gears and belts ----------
+// A gear is drawn as a toothed line between its two pins, a belt as two straight runs around the two wheels;
+// either is picked by the small square in its middle.
+let linkFirst = null;
+const linkEnds = L => [jointPoint(L.J1), jointPoint(L.J2)];
+function linkMid(L) { const [a, b] = linkEnds(L); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
+function linkNear(fx, fy, reach) {
+  let best = null, bd = reach;
+  for (const L of links) { const [x, y] = linkMid(L), d = Math.hypot(x - fx, y - fy); if (d <= bd) { bd = d; best = L; } }
+  return best;
+}
+function linkName(L) {
+  return (L.J1.kind === 'slider') !== (L.J2.kind === 'slider') ? 'Rack and pinion' : L.kind === 'gear' ? 'Gear' : 'Belt';
+}
+function drawLinks() {
+  for (const L of links) {
+    const [[x1, y1], [x2, y2]] = linkEnds(L), chosen = sel && sel.link === L;
+    const col = chosen ? SEL : L.cap && L.load / L.cap > 0.85 ? LOAD_RED : L.cap && L.load / L.cap > 0.5 ? LOAD_AMBER : JCOL[L.kind];
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+    octx.strokeStyle = col; octx.lineWidth = chosen ? 2.5 : 1.8;
+    if (L.kind === 'belt' && L.J1.kind !== 'slider' && L.J2.kind !== 'slider') {
+      const r1 = Math.min(wheelR(L.J1.A), 12), r2 = Math.min(wheelR(L.J2.A), 12);
+      for (const s of [1, -1]) {
+        octx.beginPath();
+        octx.moveTo((x1 + nx * r1 * s) * OS, (y1 + ny * r1 * s) * OS);
+        octx.lineTo((x2 + nx * r2 * s) * OS, (y2 + ny * r2 * s) * OS);
+        octx.stroke();
+      }
+    } else {
+      octx.beginPath(); octx.moveTo(x1 * OS, y1 * OS); octx.lineTo(x2 * OS, y2 * OS); octx.stroke();
+      // teeth
+      const n = Math.max(2, Math.floor(len / 2.5));
+      octx.beginPath();
+      for (let k = 1; k < n; k++) {
+        const t = k / n, px = x1 + dx * t, py = y1 + dy * t;
+        octx.moveTo((px - nx * 0.8) * OS, (py - ny * 0.8) * OS); octx.lineTo((px + nx * 0.8) * OS, (py + ny * 0.8) * OS);
+      }
+      octx.stroke();
+    }
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    octx.fillStyle = '#0b0f14'; octx.fillRect(mx * OS - 4.5, my * OS - 4.5, 9, 9);
+    octx.lineWidth = 2; octx.strokeRect(mx * OS - 4.5, my * OS - 4.5, 9, 9);
+  }
+  if (linkFirst && jrecs.includes(linkFirst)) {
+    const [x, y] = jointPoint(linkFirst);
+    ring(x, y, 9, JCOL[tool] || SEL, 2);
+    if (hoverX >= 0) {
+      octx.setLineDash([4, 4]); octx.strokeStyle = JCOL[tool] || SEL; octx.lineWidth = 1.5;
+      octx.beginPath(); octx.moveTo(x * OS, y * OS); octx.lineTo(hoverFX * OS, hoverFY * OS); octx.stroke();
+      octx.setLineDash([]);
+    }
+  }
+}
+function pickForLink(kind, fx, fy) {
+  const L0 = linkNear(fx, fy, 1.6);
+  if (L0 && !linkFirst) { select({ link: L0 }); setHint(linkName(L0) + ' selected. Change it in the panel.'); return; }
+  const jn = jointNear(fx, fy, 2.5, true);
+  if (!jn || !linkable(jn)) { setHint(jn ? 'A ' + jn.kind + ' cannot turn: link hinges, motors or sliders.' : 'Click on a hinge, motor or slider.'); return; }
+  if (kind === 'belt' && jn.kind === 'slider') { setHint('A belt goes round two wheels. For a slider, use a gear: that makes a rack and pinion.'); return; }
+  if (!linkFirst || !jrecs.includes(linkFirst)) { linkFirst = jn; setHint('Now click the ' + (kind === 'gear' ? 'hinge, motor or slider' : 'hinge or motor') + ' it drives. Esc to stop.'); return; }
+  if (jn === linkFirst) { linkFirst = null; setHint(toolHint(kind)); return; }
+  if (links.some(L => (L.J1 === linkFirst && L.J2 === jn) || (L.J2 === linkFirst && L.J1 === jn))) { setHint('Those two are already linked.'); linkFirst = null; return; }
+  const L = makeLink(kind, linkFirst, jn);
+  linkFirst = null;
+  select({ link: L });
+  setHint(linkName(L) + ' made. Set its ratio in the panel.');
+}
+
 function drawOverlay() {
   octx.clearRect(0, 0, over.width, over.height);
   if (gridOn && view === 0) drawGrid();
   drawArrows();
+  drawLinks();
   for (const rec of jrecs) {
     const [x, y] = jointPoint(rec);
     const chosen = sel && sel.rec === rec;
@@ -682,6 +755,20 @@ function showInspector() {
     document.getElementById('insDelete').textContent = 'Remove ' + insTitle.textContent.toLowerCase();
     return;
   }
+  insLink.hidden = true;
+  if (sel.link) {
+    const L = sel.link, rack = (L.J1.kind === 'slider') !== (L.J2.kind === 'slider');
+    insKind.hidden = true; insMotor.hidden = true; insRotate.hidden = true; insLink.hidden = false;
+    insTitle.textContent = linkName(L);
+    insSub.textContent = rack ? 'The slider moves as the wheel turns' : L.kind === 'gear' ? 'The second turns the other way' : 'The second turns the same way';
+    insLinkKind.hidden = rack;
+    insLinkKind.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.link === L.kind ? 'true' : 'false'));
+    insRatioLabel.textContent = rack ? 'Cells it slides per turn' : 'Ratio, turns of the first : one of the second';
+    insRatio.value = +L.ratio.toFixed(3);
+    insRatioNote.textContent = rack ? 'Started from the edge of the wheel.' : 'Started from the sizes of the two parts: ' + (L.ratio > 1 ? 'the second turns ' + fmt(L.ratio, 2) + '× slower' : L.ratio < 1 ? 'the second turns ' + fmt(1 / L.ratio, 2) + '× faster' : 'both turn at the same speed') + '.';
+    document.getElementById('insDelete').textContent = 'Delete ' + linkName(L).toLowerCase();
+    return;
+  }
   if (sel.rb) {
     const m = MATS[sel.rb.mat];
     const n = sel.rb.occ.reduce((a, v) => a + v, 0);
@@ -713,6 +800,22 @@ function showInspector() {
   document.getElementById('insDelete').textContent = 'Delete joint';
 }
 
+const insLink = document.getElementById('insLink'), insLinkKind = document.getElementById('insLinkKind');
+const insRatio = document.getElementById('insRatio'), insRatioLabel = document.getElementById('insRatioLabel'), insRatioNote = document.getElementById('insRatioNote');
+insLinkKind.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+  if (!sel || !sel.link || sel.link.kind === b.dataset.link) return;
+  const L = sel.link, nl = makeLink(b.dataset.link, L.J1, L.J2, L.ratio);
+  removeLink(L);
+  select({ link: nl });
+}));
+insRatio.addEventListener('change', () => {
+  if (!sel || !sel.link) return;
+  const v = Number(insRatio.value.trim());
+  if (v > 0 && Number.isFinite(v)) setLinkRatio(sel.link, v);
+  else setHint('The ratio needs a number above zero.');
+  showInspector();
+});
+insRatio.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === 'Escape') insRatio.blur(); });
 insKind.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
   if (!sel || !sel.rec) return;
   setJointKind(sel.rec, b.dataset.kind);
@@ -815,6 +918,7 @@ insDir.querySelectorAll('button').forEach(b => b.addEventListener('click', () =>
 function deleteSelection() {
   if (!sel) return;
   if (sel.dev) { for (const c of sel.cells) { fan[c] = 0; dset[c] = 0; gate[c] = 1; } setHint('Removed.'); select(null); return; }
+  if (sel.link) { removeLink(sel.link); setHint('Link removed.'); select(null); return; }
   if (sel.rb) removeBody(sel.rb.id); else removeJoint(sel.rec);
   setHint(sel.rb ? 'Part deleted.' : 'Joint deleted.');
   select(null);
@@ -1261,6 +1365,9 @@ canvas.addEventListener('pointerdown', ev => {
   if (tool === 'hinge' || tool === 'motor' || tool === 'weld') {
     placeJoint(tool, fx, fy);
     down = false;
+  } else if (tool === 'gear' || tool === 'belt') {
+    pickForLink(tool, fx, fy);
+    down = false;
   } else if (tool === 'spring') {
     const s = snapAt(fx, fy);
     const near = bodiesAt(Math.floor(s.x), Math.floor(s.y), 2);
@@ -1278,6 +1385,8 @@ canvas.addEventListener('pointerdown', ev => {
     const rb0 = bodiesAt(x, y, 0)[0];
     const devHere = !jn && !rb0 ? deviceAt(x, y) : null;
     const rb = devHere ? null : rb0 || bodiesAt(x, y, 1)[0];
+    const ln = jn ? null : linkNear(fx, fy, 1.6);
+    if (ln) { select({ link: ln }); down = false; return; }
     if (jn) {
       // a click selects the joint; dragging from it moves the part underneath instead
       select({ rec: jn });
@@ -1442,6 +1551,7 @@ function toolHint(name) {
 }
 function setTool(name) {
   if (down) release();
+  linkFirst = null;
   tool = name;
   document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === name ? 'true' : 'false'));
   const quick = name === 'brush';
@@ -1516,7 +1626,7 @@ brushEl.addEventListener('input', () => {
   brush = +brushEl.value;
   document.getElementById('brushval').textContent = brush;
 });
-const KEYS = { 'y': 'sensor', 'u': 'inverter', 'l': 'pump', 'z': 'electrode', 'g': 'spring', 'k': 'contact', 'w': 'wire', 'p': 'plug', 'i': 'injector', 'v': 'valve', 'o': 'switch', 'j': 'heater', 'f': 'fan', '5': 'fire', '6': 'part', '7': 'block', '8': 'hinge', '9': 'motor', '0': 'erase', 'm': 'move', 's': 'slider', 'b': 'brush', 'h': 'heat', 'c': 'cool' , 'x': 'weld' , 'a': 'select' };
+const KEYS = { 'y': 'sensor', 'u': 'inverter', 'l': 'pump', 'z': 'electrode', 'g': 'spring', 'k': 'contact', 'w': 'wire', 'p': 'plug', 'i': 'injector', 'v': 'valve', 'o': 'switch', 'j': 'heater', 'f': 'fan', '5': 'fire', '6': 'part', '7': 'block', '8': 'hinge', '9': 'motor', '0': 'erase', 'm': 'move', 's': 'slider', 'b': 'brush', 'h': 'heat', 'c': 'cool' , 'x': 'weld' , 'a': 'select' , 'n': 'gear', 'd': 'belt' };
 const MAT_KEYS = { '1': 'sand', '2': 'water', '3': 'gasoline', '4': 'wall' };
 window.addEventListener('keydown', ev => {
   const tag = ev.target.tagName;
@@ -1534,7 +1644,7 @@ window.addEventListener('keydown', ev => {
   else if (k === 'q') turnSelected(-1);
   else if (k === 'e') turnSelected(1);
   else if (k === 'delete' || k === 'backspace') { if (sel) { ev.preventDefault(); pushUndo(); deleteSelection(); } }
-  else if (k === 'escape') { if (!palette.hidden) openPalette(false); else select(null); }
+  else if (k === 'escape') { if (!palette.hidden) openPalette(false); else if (linkFirst) { linkFirst = null; setHint(toolHint(tool)); } else select(null); }
 });
 
 // ---------- version ----------
@@ -1549,7 +1659,7 @@ function frame() {
   if (down && BRUSHED[tool] && tool !== 'part' && !shape) dab(lastX, lastY);
   let stepped = false;
   if (playing) { speedAcc += speed; while (speedAcc >= 1) { speedAcc -= 1; step(); stepped = true; if (speedAcc >= 1) sampleGraph(); } }
-  if (sel && ((sel.rb && !bodies.has(sel.rb.id)) || (sel.rec && !jrecs.includes(sel.rec)) || (sel.dev && fan[sel.cells[0]] !== sel.dev))) select(null);
+  if (sel && ((sel.rb && !bodies.has(sel.rb.id)) || (sel.rec && !jrecs.includes(sel.rec)) || (sel.link && !links.includes(sel.link)) || (sel.dev && fan[sel.cells[0]] !== sel.dev))) select(null);
   snap = hoverX >= 0 && (tool === 'hinge' || tool === 'motor' || tool === 'weld' || tool === 'slider' || tool === 'spring') ? snapAt(hoverFX, hoverFY) : null;
   render();
   if (sel && sel.rec && frameNo % 10 === 0) insSub.textContent = jointSub(sel.rec);
@@ -1557,7 +1667,8 @@ function frame() {
   if (sel && infoFor === sel && frameNo % 6 === 0) { updateInfo(); drawGraph(); }
   if (G.broke) {
     const b = G.broke, name = b.sx && b.sol ? alloyName(b.mat, b.sol, massOf(b.mat, b.sol, b.sx)) : MATS[b.mat].name;
-    setHint(b.kind === 'impact' ? 'A ' + name.toLowerCase() + ' part cracked on impact: it is brittle. A tough metal takes knocks.'
+    setHint(b.link ? (b.kind === 'gear' ? 'A gear stripped its teeth' : 'A belt slipped off') + ': the push passed what the ' + name.toLowerCase() + ' could take. Use a stronger metal, bigger wheels, or less load.'
+      : b.kind === 'impact' ? 'A ' + name.toLowerCase() + ' part cracked on impact: it is brittle. A tough metal takes knocks.'
       : 'A ' + b.kind + ' gave way: the ' + name.toLowerCase() + ' around its pin ' + (b.brittle ? 'cracked' : 'tore') +
       ' once the load passed what it could take. Use a stronger metal, more part round the pin, or less load.');
     G.broke = null;

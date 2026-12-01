@@ -17,7 +17,7 @@ import { MATS } from './materials.js';
 import { MELT, METAL } from './tables.js';
 import { STRENGTH } from './strength.gen.js';
 import { G, bodies, world } from './grid.js';
-import { jrecs, removeJoint } from './joints.js';
+import { jrecs, links, removeJoint, removeLink, wheelR } from './joints.js';
 import { refit } from './parts.js';
 
 const GAP_ATOMS = { C: 1, N: 1, B: 1, H: 1 };     // dissolve in the gaps between metal atoms
@@ -149,10 +149,32 @@ export function checkJoints() {
     rec.cap = Math.min(capA, capB);
     if (!(rec.load > rec.cap)) continue;
     const rb = capA <= capB ? rec.A : rec.B, local = rb === rec.A ? rec.localA : rec.localB;
-    const where = rb.b.getWorldPoint(local), pull = rb === rec.A ? planck.Vec2(-f.x, -f.y) : f;
+    // the engine reports the force on its second body: part A for hinges, motors and sliders, B for welds
+    const onA = rec.kind === 'weld' ? planck.Vec2(-f.x, -f.y) : f;
+    const where = rb.b.getWorldPoint(local), pull = rb === rec.A ? onA : planck.Vec2(-onA.x, -onA.y);
     removeJoint(rec);
     const brittle = tearAt(rb, local, pull);
     G.broke = { x: where.x / S, y: where.y / S, mat: rb.mat, sol: rb.sol, sx: rb.sx, kind: rec.kind, brittle, load: rec.load, cap: rec.cap };
     refit(rb);
+  }
+  checkLinks();
+}
+
+// Gear teeth strip, and a belt slips off, when the push between them is more than the weaker of the two parts
+// takes at its pin. The push is the twist the link carries over the radius of the smaller wheel.
+const TEETH = 1.5;
+function checkLinks() {
+  for (const L of links.slice()) {
+    if (!L.j) continue;
+    const reach = Math.min(wheelR(L.J1.A), wheelR(L.J2.A)) * S;
+    // (the engine's gear joint cannot report its force, only its twist: its push is the impulse it applies)
+    const F = Math.abs(L.j.m_impulse || 0) / DT / reach * Math.max(1, Math.abs(L.j.m_ratio));
+    L.load = L.load * 0.7 + F * 0.3;
+    L.cap = TEETH * Math.min(pinCapacity(L.J1.A, L.J1.localA), pinCapacity(L.J2.A, L.J2.localA));
+    if (!(L.load > L.cap)) continue;
+    const a = L.J1.A.b.getWorldPoint(L.J1.localA), b = L.J2.A.b.getWorldPoint(L.J2.localA);
+    const weak = pinCapacity(L.J1.A, L.J1.localA) <= pinCapacity(L.J2.A, L.J2.localA) ? L.J1.A : L.J2.A;
+    removeLink(L);
+    G.broke = { x: (a.x + b.x) / 2 / S, y: (a.y + b.y) / 2 / S, mat: weak.mat, sol: weak.sol, sx: weak.sx, kind: L.kind, link: true, load: L.load, cap: L.cap };
   }
 }
