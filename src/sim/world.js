@@ -25,7 +25,7 @@ export function snapshot() {
     bodies: Array.from(bodies.values(), rb => {
       const p = rb.b.getPosition(), v = rb.b.getLinearVelocity();
       return {
-        id: rb.id, occ: rb.occ.slice(), temps: rb.temps.slice(), lats: rb.lats.slice(), w: rb.w, h: rb.h, ox: rb.ox, oy: rb.oy, R: rb.R, mat: rb.mat, sol: rb.sol, sx: rb.sx,
+        id: rb.id, occ: rb.occ.slice(), temps: rb.temps.slice(), lats: rb.lats.slice(), w: rb.w, h: rb.h, ox: rb.ox, oy: rb.oy, R: rb.R, mat: rb.mat, sol: rb.sol, sx: rb.sx, layers: rb.layers,
         foot: rb.foot.slice(), footK: rb.footK.slice(), x: p.x, y: p.y, a: rb.b.getAngle(), vx: v.x, vy: v.y, av: rb.b.getAngularVelocity()
       };
     }),
@@ -54,7 +54,7 @@ export function restore(snap) {
     rb.b.setLinearVelocity(planck.Vec2(d.vx, d.vy));
     rb.b.setAngularVelocity(d.av);
     rb.foot = d.foot.slice(); rb.footK = d.footK.slice();
-    rb.sol = d.sol || 0; rb.sx = d.sx || 0;
+    rb.sol = d.sol || 0; rb.sx = d.sx || 0; rb.layers = d.layers || 1;
   }
   const made = [];
   for (const jd of snap.joints) {

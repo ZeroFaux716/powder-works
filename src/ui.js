@@ -32,6 +32,7 @@ import { MASS_SCALE, fmt, jointInfo, linkInfo, partInfo } from './sim/info.js';
 import { DEV_TOOLS, addBody, cellsRect, draft, finishPart, floodRegion, lineCells, makePart, paint, passedLast } from './sim/editing.js';
 import { loadPreset } from './sim/scenes.js';
 import { setSource } from './sim/sources.js';
+import { LAYERS, setLayers } from './sim/parts.js';
 import { clipJoints, clipPicture, cloneClip, copyRegion, cutRegion, mirrorClip, mirrorClipV, pasteClip, turnClip } from './sim/clip.js';
 
 // ---------- rendering and input ----------
@@ -610,6 +611,7 @@ function drawOverlay() {
     octx.setLineDash([]);
   }
   drawClipOverlay();
+  drawLayerView();
   if (!down && snap && (tool === 'hinge' || tool === 'motor' || tool === 'weld' || tool === 'slider' || tool === 'spring')) {
     if (snap.joint) ring(snap.x, snap.y, 10, SEL, 1.5, true);
     else ring(snap.x, snap.y, 5, JCOL[tool], 1.5, true);
@@ -769,7 +771,16 @@ function showInspector() {
     document.getElementById('insDelete').textContent = 'Remove ' + insTitle.textContent.toLowerCase();
     return;
   }
-  insLink.hidden = true;
+  insLink.hidden = true; insLayers.hidden = !(sel.rb || sel.group);
+  if (sel.rb || sel.group) showLayers();
+  if (sel.group) {
+    const n = sel.group.length;
+    insTitle.textContent = n + (n === 1 ? ' part' : ' parts') + ' selected';
+    insSub.textContent = 'In the box you drew. Set their layers together here.';
+    insKind.hidden = true; insMotor.hidden = true; insRotate.hidden = true;
+    document.getElementById('insDelete').textContent = 'Delete ' + (n === 1 ? 'part' : 'parts');
+    return;
+  }
   if (sel.link) {
     const L = sel.link, rack = (L.J1.kind === 'slider') !== (L.J2.kind === 'slider');
     insKind.hidden = true; insMotor.hidden = true; insRotate.hidden = true; insLink.hidden = false;
@@ -976,6 +987,7 @@ function deleteSelection() {
   if (!sel) return;
   if (sel.dev) { for (const c of sel.cells) { fan[c] = 0; dset[c] = 0; gate[c] = 1; } setHint('Removed.'); select(null); return; }
   if (sel.link) { removeLink(sel.link); setHint('Link removed.'); select(null); return; }
+  if (sel.group) { for (const rb of sel.group) removeBody(rb.id); setHint('Parts deleted.'); select(null); return; }
   if (sel.rb) removeBody(sel.rb.id); else removeJoint(sel.rec);
   setHint(sel.rb ? 'Part deleted.' : 'Joint deleted.');
   select(null);
@@ -1717,6 +1729,7 @@ function frame() {
   if (down && BRUSHED[tool] && tool !== 'part' && !shape) dab(lastX, lastY);
   let stepped = false;
   if (playing) { speedAcc += speed; while (speedAcc >= 1) { speedAcc -= 1; step(); stepped = true; if (speedAcc >= 1) sampleGraph(); } }
+  if (sel && sel.group) { sel.group = sel.group.filter(rb => bodies.has(rb.id)); if (!sel.group.length) select(null); }
   if (sel && ((sel.rb && !bodies.has(sel.rb.id)) || (sel.rec && !jrecs.includes(sel.rec)) || (sel.link && !links.includes(sel.link)) || (sel.dev && fan[sel.cells[0]] !== sel.dev))) select(null);
   snap = hoverX >= 0 && (tool === 'hinge' || tool === 'motor' || tool === 'weld' || tool === 'slider' || tool === 'spring') ? snapAt(hoverFX, hoverFY) : null;
   render();
@@ -1984,7 +1997,10 @@ function finishSelect() {
   const b = boxOf(selBox);
   if (b.x1 - b.x0 < 1 && b.y1 - b.y0 < 1) { selBox = null; setHint(TOOL_HINTS.select); return; }
   selBox = b;
-  setHint('Selected ' + (b.x1 - b.x0 + 1) + ' × ' + (b.y1 - b.y0 + 1) + '. Ctrl+C copies, Ctrl+X cuts, Delete clears, and Stamps can keep it.');
+  // the parts with any cell in the box: their layers can be set together in the panel
+  const group = [...bodies.values()].filter(rb => rb.foot.some(i => { const x = i % W, y = (i / W) | 0; return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1; }));
+  select(group.length ? { group } : null);
+  setHint('Selected ' + (b.x1 - b.x0 + 1) + ' × ' + (b.y1 - b.y0 + 1) + (group.length ? ', with ' + group.length + (group.length === 1 ? ' part' : ' parts') : '') + '. Ctrl+C copies, Ctrl+X cuts, Delete clears, and Stamps can keep it.');
 }
 function takeSelection(cut) {
   if (!selBox) { setTool('select'); setHint('Drag a box around what to ' + (cut ? 'cut' : 'copy') + ', then press Ctrl+' + (cut ? 'X' : 'C') + ' again.'); return null; }
@@ -2089,9 +2105,56 @@ window.addEventListener('keydown', ev => {
     else if (k === 'escape') { pasting = null; setHint('Paste put away. Ctrl+V brings it back.'); }
     else return;
     ev.preventDefault(); ev.stopImmediatePropagation();
-  } else if (selBox && !sel && (k === 'delete' || k === 'backspace')) {
+  } else if (selBox && (!sel || sel.group) && (k === 'delete' || k === 'backspace')) {
     ev.preventDefault(); ev.stopImmediatePropagation();
-    pushUndo(); cutRegion(selBox.x0, selBox.y0, selBox.x1, selBox.y1); selBox = null;
+    pushUndo(); cutRegion(selBox.x0, selBox.y0, selBox.x1, selBox.y1); selBox = null; select(null);
     setHint('Cleared.');
   } else if (selBox && k === 'escape' && stampsEl.hidden && palette.hidden) { selBox = null; }
 }, true);
+
+// ---------- collision layers ----------
+const insLayers = document.getElementById('insLayers'), layersBtn = document.getElementById('layersBtn');
+const LAYER_COL = ['#e06c75', '#61afef', '#98c379', '#e5c07b', '#c678dd'];
+let showLayersOn = false;
+const layerParts = () => sel ? (sel.group || (sel.rb ? [sel.rb] : [])) : [];
+function showLayers() {
+  const parts = layerParts();
+  insLayers.querySelectorAll('[data-layer]').forEach(b => {
+    const bit = 1 << +b.dataset.layer, on = parts.filter(rb => rb.layers & bit).length;
+    b.setAttribute('aria-pressed', on === parts.length ? 'true' : on ? 'mixed' : 'false');
+  });
+}
+insLayers.querySelectorAll('[data-layer]').forEach(b => b.addEventListener('click', () => {
+  const parts = layerParts();
+  if (!parts.length) return;
+  const bit = 1 << +b.dataset.layer, all = parts.every(rb => rb.layers & bit);
+  // on for all, unless all already have it; a part is never left on no layer at all
+  if (all && parts.some(rb => rb.layers === bit)) { setHint('A part has to be on at least one layer.'); return; }
+  pushUndo();
+  for (const rb of parts) setLayers(rb, all ? rb.layers & ~bit : rb.layers | bit);
+  showLayers();
+  if (!showLayersOn) toggleLayerView(true);
+  setHint((parts.length === 1 ? 'The part is' : 'The parts are') + ' ' + (all ? 'off' : 'on') + ' layer ' + LAYERS[+b.dataset.layer] + '. Parts hit each other only if they share a layer.');
+}));
+function toggleLayerView(on) {
+  showLayersOn = on;
+  layersBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+layersBtn.addEventListener('click', () => toggleLayerView(!showLayersOn));
+// the layer view: each part tinted with its first layer's colour and labelled with its layers
+function drawLayerView() {
+  if (!showLayersOn) return;
+  octx.save();
+  for (const rb of bodies.values()) {
+    let first = 0;
+    while (first < 4 && !(rb.layers & (1 << first))) first++;
+    octx.fillStyle = LAYER_COL[first]; octx.globalAlpha = 0.45;
+    for (const i of rb.foot) if (bid[i] === rb.id) octx.fillRect((i % W) * OS, ((i / W) | 0) * OS, OS, OS);
+    const c = rb.b.getWorldCenter(), label = [...LAYERS].filter((_, k) => rb.layers & (1 << k)).join('');
+    octx.globalAlpha = 1;
+    octx.font = 'bold 12px ui-monospace, monospace'; octx.textAlign = 'center'; octx.textBaseline = 'middle';
+    octx.lineWidth = 3; octx.strokeStyle = '#0b0f14'; octx.strokeText(label, c.x / S * OS, c.y / S * OS);
+    octx.fillStyle = '#f4f6f8'; octx.fillText(label, c.x / S * OS, c.y / S * OS);
+  }
+  octx.restore();
+}

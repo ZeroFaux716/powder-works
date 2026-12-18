@@ -304,3 +304,12 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 #insDrain .seg { flex-wrap: wrap; }
 #insDrain .seg button { flex: 1 1 30%; }
+
+#insLayers .lab { font-size: 12px; opacity: 0.8; }
+#insLayers .seg.layers button[aria-pressed="true"] { color: #0b0f14; font-weight: 700; }
+#insLayers .seg.layers button[data-layer="0"][aria-pressed="true"] { background: #e06c75; }
+#insLayers .seg.layers button[data-layer="1"][aria-pressed="true"] { background: #61afef; }
+#insLayers .seg.layers button[data-layer="2"][aria-pressed="true"] { background: #98c379; }
+#insLayers .seg.layers button[data-layer="3"][aria-pressed="true"] { background: #e5c07b; }
+#insLayers .seg.layers button[data-layer="4"][aria-pressed="true"] { background: #c678dd; }
+#insLayers .seg.layers button[aria-pressed="mixed"] { background: rgba(255,255,255,0.15); }

@@ -50,7 +50,7 @@ export function copyRegion(x0, y0, x1, y1, ids) {
     for (let k = 0; k < rb.foot.length; k++) { const i = rb.foot[k]; if (bid[i] === rb.id) { temps[rb.footK[k]] = r4(temp[i]); lats[rb.footK[k]] = r4(lat[i]); } }
     const p = rb.b.getPosition();
     index.set(id, clip.parts.length);
-    clip.parts.push({ X: r4(p.x / S - x0), Y: r4(p.y / S - y0), a: r4(rb.b.getAngle()), w: rb.w, h: rb.h, ox: rb.ox, oy: rb.oy, R: rb.R, mat: rb.mat, sol: rb.sol || 0, sx: rb.sx || 0,
+    clip.parts.push({ X: r4(p.x / S - x0), Y: r4(p.y / S - y0), a: r4(rb.b.getAngle()), w: rb.w, h: rb.h, ox: rb.ox, oy: rb.oy, R: rb.R, mat: rb.mat, sol: rb.sol || 0, sx: rb.sx || 0, layers: rb.layers || 1,
       occ: Array.from(rb.occ), temps, lats });
   }
   const jindex = new Map();
@@ -169,7 +169,7 @@ export function pasteClip(clip, x0, y0) {
   for (const p of clip.parts) {
     const under = [...bodies.values()];
     const rb = spawn(Uint8Array.from(p.occ), Float32Array.from(p.temps), p.w, p.h, p.ox, p.oy, p.R, (x0 + p.X) * S, (y0 + p.Y) * S, p.a, p.mat, 0, Float32Array.from(p.lats));
-    rb.sol = p.sol; rb.sx = p.sx;
+    rb.sol = p.sol; rb.sx = p.sx; rb.layers = p.layers || 1;
     const cover = coveredCells(rb);
     for (const o of under) if (cover.some(i => partCovers(o, i % W, (i / W) | 0))) letPass(rb.id, o.id);
     if (!placeBody(rb)) {

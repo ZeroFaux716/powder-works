@@ -47,6 +47,13 @@ export function addFixtures(b, occ, w, h, ox, oy, matId) {
 
 // Parts drawn over other parts pass through them (passPairs, in grid.js, which also holds the collision filter).
 export function letPass(a, b) { if (a !== b) passPairs.add(pairKey(a, b)); }
+// Collision layers: a part is on any of five layers, A to E (bits 1 to 16). Two parts hit each other only if
+// they share a layer (the collision filter is in grid.js). Loose material and the bench's walls hit every part.
+export const LAYERS = 'ABCDE', ALL_LAYERS = 31;
+export function setLayers(rb, mask) {
+  rb.layers = (mask & ALL_LAYERS) || 1;
+  rb.b.setAwake(true);
+}
 export function forgetPasses(id) { for (const k of passPairs) if (Math.floor(k / 65536) === id || k % 65536 === id) passPairs.delete(k); }
 // a piece broken off a part keeps passing through whatever the part passed through
 function inheritPasses(from, to) { for (const k of [...passPairs]) { const a = Math.floor(k / 65536), b = k % 65536; if (a === from) letPass(to, b); else if (b === from) letPass(a, to); } }
@@ -64,7 +71,8 @@ export function spawn(occ, temps, w, h, ox, oy, R, x, y, angle, matId, id, lats)
   if (!id) { id = G.nextId++; if (G.nextId > 65000) G.nextId = 1; }
   b.setUserData(id);
   // sol, sx: what is dissolved in the part's metal, if it is an alloy (the same all through the part)
-  const rb = { id, b, occ, temps, lats: lats || new Float32Array(w * h), w, h, ox, oy, R, mat: matId, sol: 0, sx: 0, foot: [], footK: [], old: [], lastPos: planck.Vec2(x, y), lastAngle: angle };
+  // layers: a bit for each of the collision layers A-E it is on (see setLayers); every new part starts on A
+  const rb = { id, b, occ, temps, lats: lats || new Float32Array(w * h), w, h, ox, oy, R, mat: matId, sol: 0, sx: 0, layers: 1, foot: [], footK: [], old: [], lastPos: planck.Vec2(x, y), lastAngle: angle };
   bodies.set(id, rb);
   return rb;
 }
@@ -329,7 +337,7 @@ export function refit(rb) {
       nb.b.setLinearVelocity(planck.Vec2(v.x, v.y));
       nb.b.setAngularVelocity(rb.b.getAngularVelocity());
       inheritPasses(rb.id, nb.id);
-      nb.sol = rb.sol; nb.sx = rb.sx;
+      nb.sol = rb.sol; nb.sx = rb.sx; nb.layers = rb.layers;
       pieces.set(L, nb);
     }
   }

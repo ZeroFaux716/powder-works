@@ -72,10 +72,13 @@ export const bodies = new Map();
 // connecting rod can cross a flywheel or lie over a piston. Each pair is one number, smaller part id first.
 export const passPairs = new Set();
 export const pairKey = (a, b) => a < b ? a * 65536 + b : b * 65536 + a;
+// Parts on collision layers they do not share (see setLayers in parts.js) pass through each other too.
 world.on('pre-solve', contact => {
-  if (!passPairs.size) return;
   const a = contact.getFixtureA().getBody().getUserData(), b = contact.getFixtureB().getBody().getUserData();
-  if (a && b && passPairs.has(pairKey(a, b))) contact.setEnabled(false);
+  if (!a || !b) return;
+  if (passPairs.size && passPairs.has(pairKey(a, b))) { contact.setEnabled(false); return; }
+  const A = bodies.get(a), B = bodies.get(b);
+  if (A && B && !(A.layers & B.layers)) contact.setEnabled(false);
 });
 
 // What is dissolved in a cell (alloys): one material (sol), as a fraction of the cell's atoms (sx). It belongs

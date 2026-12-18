@@ -8,7 +8,7 @@ import { burn, made, need } from './reactions.js';
 import { spark } from './electrics.js';
 import { emit, nFast, nX, nY } from './neutrons.js';
 import { FX, FY, P, temp } from './flow.js';
-import { bodiesAt, letPass, partCovers, removeBody } from './parts.js';
+import { bodiesAt, letPass, partCovers, removeBody, setLayers, LAYERS, ALL_LAYERS } from './parts.js';
 import { grab, jointNear, jointPoint, jrecs, links, longAxis, makeJoint, makeLink, movePart, removeJoint, removeLink, setJointKind, setLinkRatio, setMotor, setSpring, snapPoint, springEnds, ungrab } from './joints.js';
 import { clearAll, restore, snapshot, step } from './world.js';
 import { addBody, cellsDisc, cellsRect, draft, fill, finishPart, floodRegion, lineCells, makePart, paint } from './editing.js';
@@ -47,6 +47,6 @@ export const Sim = {
   lat, aux, ox, LP, CAPS, jrecs, springEnds, setSpring, step, paint, finishPart, addBody, cellsRect, cellsDisc, removeBody, loadPreset, clearAll, fill, stateAt,
   bodiesAt, makeJoint, removeJoint, links, makeLink, removeLink, setLinkRatio, setJointKind, setMotor, jointPoint, jointNear, snapPoint, longAxis,
   setSleeping, asleepCount, solute, massShare, meltOf, meltWith, alloyName, partInfo, jointInfo, linkInfo, MASS_SCALE, movePart, grab, ungrab, snapshot, restore, makePart, passPairs, pairKey, letPass, partCovers, draft, lineCells, floodRegion,
-  setSource, devicesChanged, runSources,
+  setSource, devicesChanged, runSources, setLayers, LAYERS, ALL_LAYERS,
   copyRegion, cutRegion, pasteClip, turnClip, mirrorClip, mirrorClipV, cloneClip, clipPicture
 };

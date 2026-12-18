@@ -39,6 +39,7 @@
     <button id="open" type="button" title="Open a saved file (Ctrl+O)">Open</button>
     <input id="fileIn" type="file" accept=".json,application/json" hidden>
     <button id="stampsBtn" type="button" aria-expanded="false" title="Copy, paste and saved stamps">Stamps</button>
+    <button id="layersBtn" type="button" aria-pressed="false" title="Show which collision layers each part is on">Layers</button>
     <button id="edges" type="button" aria-pressed="true" title="Whether things leave at the edge of the bench">Edges: open</button>
   </div>
   <div class="group" role="group" aria-label="Grid">
@@ -263,6 +264,17 @@
       <div id="insSwitch" class="seg" role="group" aria-label="Switch" hidden>
         <button type="button" data-on="1" aria-pressed="false">On</button>
         <button type="button" data-on="0" aria-pressed="false">Off</button>
+      </div>
+      <div id="insLayers" class="fields" hidden>
+        <span class="lab">Collision layers</span>
+        <div class="seg layers" role="group" aria-label="Collision layers">
+          <button type="button" data-layer="0" aria-pressed="false">A</button>
+          <button type="button" data-layer="1" aria-pressed="false">B</button>
+          <button type="button" data-layer="2" aria-pressed="false">C</button>
+          <button type="button" data-layer="3" aria-pressed="false">D</button>
+          <button type="button" data-layer="4" aria-pressed="false">E</button>
+        </div>
+        <p class="note">Parts hit each other only if they share a layer. Everything else hits every part.</p>
       </div>
       <div id="insRotate" class="row">
         <button id="rotL" type="button">&#x27F2; 15&deg;</button>
