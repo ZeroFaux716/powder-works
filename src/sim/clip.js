@@ -6,12 +6,13 @@
 // Parts keep their own grid of cells (occ) and their pose (X, Y, angle a), as the physics engine has them.
 import * as planck from 'planck';
 import { AMBIENT, GAS, H, LIQUID, NONE, P0, PART, POWDER, S, SOL, W } from './constants.js';
-import { G, aux, bid, bodies, clearCell, ddir, dset, fan, gate, lat, life, ox, passPairs, sh, sol, st, sx, type } from './grid.js';
+import { G, aux, bid, bodies, clearCell, dcount, ddir, dmat, dset, dtemp, fan, gate, lat, life, ox, passPairs, sh, sol, st, sx, type } from './grid.js';
 import { P, temp } from './flow.js';
 import { letPass, partCovers, placeBody, removeBody, spawn } from './parts.js';
 import { buildJoint, jrecs, links, makeLink, springEnds } from './joints.js';
 import { solute } from './alloys.js';
 import { wakeAll } from './sleep.js';
+import { devicesChanged } from './sources.js';
 
 export const CLIP_VERSION = 1;
 const r4 = v => Math.round(v * 1e4) / 1e4;
@@ -32,7 +33,7 @@ export function copyRegion(x0, y0, x1, y1, ids) {
       const so = solute(i);
       clip.cells.push([x - x0, y - y0, type[i], s, r4(temp[i]), life[i], aux[i], r4(lat[i]), so ? sol[i] : 0, so ? r4(sx[i]) : 0, s === GAS ? r4(P[i]) : P0, s === GAS ? r4(ox[i]) : 1]);
     }
-    if (fan[i]) clip.devs.push([x - x0, y - y0, fan[i], dset[i], ddir[i], r4(gate[i])]);
+    if (fan[i]) clip.devs.push([x - x0, y - y0, fan[i], dset[i], ddir[i], r4(gate[i]), dmat[i], dtemp[i]]);
   }
   // parts hidden under other parts have no cells of their own on the grid there: find them by shape
   for (const rb of bodies.values()) {
@@ -83,7 +84,7 @@ export function cutRegion(x0, y0, x1, y1) {
   for (const id of ids) removeBody(id);
   for (let y = y0; y < y0 + clip.h; y++) for (let x = x0; x < x0 + clip.w; x++) {
     const i = y * W + x;
-    fan[i] = 0; dset[i] = 0; gate[i] = 1; ddir[i] = 0;
+    fan[i] = 0; dset[i] = 0; gate[i] = 1; ddir[i] = 0; dmat[i] = 0; dtemp[i] = 0; dcount[i] = 0;
     const s = st[i];
     if (s === NONE || s === PART) continue;
     if (SOL[s]) { P[i] = P0; temp[i] = AMBIENT; G.groundDirty = true; }
@@ -162,7 +163,7 @@ export function pasteClip(clip, x0, y0) {
     if (x < 0 || y < 0 || x >= W || y >= H) continue;
     const i = y * W + x;
     if (d[2] <= 4 && SOL[st[i]]) continue;   // fans only blow through open cells
-    fan[i] = d[2]; dset[i] = d[3]; ddir[i] = d[4]; gate[i] = d[5];
+    fan[i] = d[2]; dset[i] = d[3]; ddir[i] = d[4]; gate[i] = d[5]; dmat[i] = d[6] || 0; dtemp[i] = d[7] || 0; dcount[i] = 0;
   }
   const made = [];
   for (const p of clip.parts) {
@@ -193,6 +194,7 @@ export function pasteClip(clip, x0, y0) {
   }
   for (const ld of clip.links || []) if (jmade[ld.a] && jmade[ld.b]) makeLink(ld.kind, jmade[ld.a], jmade[ld.b], ld.ratio);
   for (const [a, b] of clip.pass) if (made[a] && made[b]) letPass(made[a].id, made[b].id);
+  devicesChanged();
   wakeAll();
   return made;
 }

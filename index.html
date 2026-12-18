@@ -102,6 +102,8 @@
     <button type="button" class="slim" data-tool="inverter" aria-pressed="false"><span class="sw" style="background:#c77dff"></span>Inverter<span class="key">U</span></button>
     <button type="button" class="slim" data-tool="pump" aria-pressed="false"><span class="sw" style="background:#3a7bd5"></span>Pump<span class="key">L</span></button>
     <button type="button" class="slim" data-tool="electrode" aria-pressed="false"><span class="sw" style="background:#c9d1d9"></span>Electrode<span class="key">Z</span></button>
+    <button type="button" class="slim" data-tool="source" aria-pressed="false" title="Keeps making a material: the first thing that touches it, or one you pick"><span class="sw" style="background:#4fd08a"></span>Source</button>
+    <button type="button" class="slim" data-tool="drain" aria-pressed="false" title="Takes away what reaches it"><span class="sw" style="background:#6b4fc4"></span>Drain</button>
     <div class="sep"></div>
     <button type="button" data-tool="erase" aria-pressed="false"><span class="sw" style="background:#0b0f14"></span>Erase<span class="key">0</span></button>
     <div class="sep"></div>
@@ -238,6 +240,25 @@
         <input id="insDamp" type="text" inputmode="decimal" autocomplete="off">
         <label for="insLen">Length, cells</label>
         <input id="insLen" type="text" inputmode="decimal" autocomplete="off">
+      </div>
+      <div id="insSource" class="fields" hidden>
+        <p id="insSourceWhat" class="note"></p>
+        <div class="row">
+          <button id="insSourceUse" type="button">Make the current material</button>
+          <button id="insSourceLearn" type="button">Learn again</button>
+        </div>
+        <label for="insSourceT">Made at, °C</label>
+        <input id="insSourceT" type="text" inputmode="decimal" autocomplete="off">
+      </div>
+      <div id="insDrain" class="fields" hidden>
+        <div class="seg" role="group" aria-label="What it takes">
+          <button type="button" data-drain="1" aria-pressed="false">Loose</button>
+          <button type="button" data-drain="2" aria-pressed="false">Gases</button>
+          <button type="button" data-drain="3" aria-pressed="false">Liquids</button>
+          <button type="button" data-drain="4" aria-pressed="false">Powders</button>
+          <button type="button" data-drain="5" aria-pressed="false">+ Parts</button>
+        </div>
+        <p id="insDrainCount" class="note"></p>
       </div>
       <div id="insSwitch" class="seg" role="group" aria-label="Switch" hidden>
         <button type="button" data-on="1" aria-pressed="false">On</button>

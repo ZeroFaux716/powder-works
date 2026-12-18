@@ -40,14 +40,19 @@ export const cnd = new Float32Array(N);
 export const HDX = new Float32Array(N), HDY = new Float32Array(N);   // pressure a fan adds across each right / bottom face
 export const headFaces = [];
 export const fan = new Uint8Array(N);      // things laid over cells. Fans: 1 blows right, 2 left, 3 up, 4 down. Electrics: 5 contact, 6 wire, 7 spark plug, 8 injector, 9 valve, 10 switch, 11 heater,
-// 12-14 sensors (temperature, pressure, touch), 15 inverter, 16 pump, 17 electrode
+// 12-14 sensors (temperature, pressure, touch), 15 inverter, 16 pump, 17 electrode, 18 source, 19 drain
 export const CONTACT = 5, WIRE = 6, PLUG = 7, INJECTOR = 8, VALVE = 9, SWITCH = 10, HEATER = 11;
-export const SENSE_T = 12, SENSE_P = 13, SENSE_C = 14, INVERTER = 15, PUMP = 16, ELECTRODE = 17;
+export const SENSE_T = 12, SENSE_P = 13, SENSE_C = 14, INVERTER = 15, PUMP = 16, ELECTRODE = 17, SOURCE = 18, DRAIN = 19;
+// A source's material (0: not learnt yet, it takes the first thing that touches it) and the temperature it
+// makes it at; how much a drain has taken in
+export const dmat = new Uint16Array(N), dtemp = new Int16Array(N), dcount = new Float32Array(N);
+// what a drain takes: 1 everything loose (powders, liquids, gases), 2 gases, 3 liquids, 4 powders, 5 parts as well
+export const DRAIN_LOOSE = 1, DRAIN_GAS = 2, DRAIN_LIQUID = 3, DRAIN_POWDER = 4, DRAIN_ALL = 5;
 export const ddir = new Uint8Array(N);   // which way an inverter or pump faces: 1 right, 2 left, 3 up, 4 down
 export const DIR_STEP = [0, 1, -1, -W, W];
 // Each device's setting: how far a valve opens (0-100 %), puffs an injector sprays per frame, a switch on (1) or off (0)
 export const dset = new Uint8Array(N);
-export const DEV_DEFAULT = { [VALVE]: 100, [INJECTOR]: 6, [SWITCH]: 1, [HEATER]: 40, [SENSE_T]: 10, [SENSE_P]: 15, [SENSE_C]: 1, [INVERTER]: 1, [PUMP]: 3, [ELECTRODE]: 1 };
+export const DEV_DEFAULT = { [VALVE]: 100, [INJECTOR]: 6, [SWITCH]: 1, [HEATER]: 40, [SENSE_T]: 10, [SENSE_P]: 15, [SENSE_C]: 1, [INVERTER]: 1, [PUMP]: 3, [ELECTRODE]: 1, [SOURCE]: 25, [DRAIN]: 1 };
 // a heater's and a temperature sensor's setting is tens of °C, a pressure sensor's tenths of an atmosphere
 export const gate = new Float32Array(N).fill(1);   // how freely gas passes a cell: 1 normally, less in a part-open valve
 // a valve's opening sets how freely gas passes it, on a steep curve: half open passes about 1 % as easily

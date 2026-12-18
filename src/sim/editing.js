@@ -2,8 +2,9 @@
 import { AMBIENT, DRAFT, GAS, H, N, NONE, P0, PART, SOL, STATIC, W } from './constants.js';
 import { ID, MATS } from './materials.js';
 import { FIRE, stateAt } from './tables.js';
-import { sx, taken, CONTACT, DEV_DEFAULT, ELECTRODE, G, HEATER, INJECTOR, INVERTER, PLUG, PUMP, Pref, SENSE_T, SWITCH, VALVE, WIRE, aux, bid, bodies, clearCell, ddir, dset, fan, gate, lat, life, st, type, world } from './grid.js';
+import { dcount, dmat, dtemp, DRAIN, SOURCE, sx, taken, CONTACT, DEV_DEFAULT, ELECTRODE, G, HEATER, INJECTOR, INVERTER, PLUG, PUMP, Pref, SENSE_T, SWITCH, VALVE, WIRE, aux, bid, bodies, clearCell, ddir, dset, fan, gate, lat, life, st, type, world } from './grid.js';
 import { burn, made } from './reactions.js';
+import { devicesChanged } from './sources.js';
 import { emit, emitOne } from './neutrons.js';
 import { P, temp } from './flow.js';
 import { setSolute } from './alloys.js';
@@ -152,7 +153,7 @@ export function floodRegion(x, y, limit = N) {
 
 // tool: 'brush' paints matId, 'part' drafts a part of matId, plus 'fire', 'heat', 'cool', 'erase'.
 // solid: fill every square (lines, rectangles and fills) instead of the brush's loose scatter of liquid and gas.
-export const DEV_TOOLS = { contact: CONTACT, wire: WIRE, plug: PLUG, injector: INJECTOR, valve: VALVE, switch: SWITCH, heater: HEATER, sensor: SENSE_T, inverter: INVERTER, pump: PUMP, electrode: ELECTRODE };
+export const DEV_TOOLS = { source: SOURCE, drain: DRAIN, contact: CONTACT, wire: WIRE, plug: PLUG, injector: INJECTOR, valve: VALVE, switch: SWITCH, heater: HEATER, sensor: SENSE_T, inverter: INVERTER, pump: PUMP, electrode: ELECTRODE };
 // for the device tools matId carries the new device's setting (left out: the usual default)
 // alloy: { s, x }: paint the metal with that dissolved in it (an alloy picked from Made so far)
 export function paint(cx, cy, tool, r, matId, solid, alloy) {
@@ -164,7 +165,7 @@ export function paint(cx, cy, tool, r, matId, solid, alloy) {
     if (x < 0 || x >= W || y < 0 || y >= H) continue;
     const i = y * W + x, s = st[i];
     if (tool === 'erase') {
-      fan[i] = 0; dset[i] = 0; gate[i] = 1; ddir[i] = 0;
+      fan[i] = 0; dset[i] = 0; gate[i] = 1; ddir[i] = 0; dmat[i] = 0; dtemp[i] = 0; dcount[i] = 0;
       if (s === PART) removeBody(bid[i]);
       else if (s !== NONE) {
         if (SOL[s]) { P[i] = P0; temp[i] = AMBIENT; G.groundDirty = true; }
@@ -172,7 +173,7 @@ export function paint(cx, cy, tool, r, matId, solid, alloy) {
       }
     } else if (DEV_TOOLS[tool]) {
       const d = DEV_TOOLS[tool];
-      if (fan[i] !== d) { fan[i] = d; dset[i] = matId !== undefined && DEV_DEFAULT[d] !== undefined ? matId : DEV_DEFAULT[d] || 0; gate[i] = 1; }
+      if (fan[i] !== d) { fan[i] = d; dset[i] = matId !== undefined && DEV_DEFAULT[d] !== undefined ? matId : DEV_DEFAULT[d] || 0; gate[i] = 1; dmat[i] = 0; dtemp[i] = 0; dcount[i] = 0; if (d === SOURCE || d === DRAIN) devicesChanged(); }
       if (d === INVERTER || d === PUMP) ddir[i] = G.paintDir;
     } else if (tool === 'fan') {
       if (!SOL[s]) fan[i] = matId;                  // here matId carries the direction, 1 to 4

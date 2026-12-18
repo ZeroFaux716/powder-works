@@ -16,6 +16,7 @@ import { loadPreset } from './scenes.js';
 import { asleepCount, setSleeping } from './sleep.js';
 import { solute, massShare, meltOf, meltWith, alloyName } from './alloys.js';
 import { partInfo, jointInfo, linkInfo, MASS_SCALE } from './info.js';
+import { setSource, devicesChanged, runSources } from './sources.js';
 import { copyRegion, cutRegion, pasteClip, turnClip, mirrorClip, mirrorClipV, cloneClip, clipPicture } from './clip.js';
 
 export * from './constants.js';
@@ -38,6 +39,7 @@ export * from './alloys.js';
 export * from './strength.js';
 export * from './info.js';
 export * from './clip.js';
+export * from './sources.js';
 
 export const Sim = {
   W, H, P0, S, MATS, ID, NONE, STATIC, POWDER, LIQUID, GAS, PART, type, st, life, bid, bodies,
@@ -45,5 +47,6 @@ export const Sim = {
   lat, aux, ox, LP, CAPS, jrecs, springEnds, setSpring, step, paint, finishPart, addBody, cellsRect, cellsDisc, removeBody, loadPreset, clearAll, fill, stateAt,
   bodiesAt, makeJoint, removeJoint, links, makeLink, removeLink, setLinkRatio, setJointKind, setMotor, jointPoint, jointNear, snapPoint, longAxis,
   setSleeping, asleepCount, solute, massShare, meltOf, meltWith, alloyName, partInfo, jointInfo, linkInfo, MASS_SCALE, movePart, grab, ungrab, snapshot, restore, makePart, passPairs, pairKey, letPass, partCovers, draft, lineCells, floodRegion,
+  setSource, devicesChanged, runSources,
   copyRegion, cutRegion, pasteClip, turnClip, mirrorClip, mirrorClipV, cloneClip, clipPicture
 };

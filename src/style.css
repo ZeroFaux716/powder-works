@@ -301,3 +301,6 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* zoom: both bench canvases share one transform, set from ui.js */
 #view, #overlay { transform-origin: 0 0; }
+
+#insDrain .seg { flex-wrap: wrap; }
+#insDrain .seg button { flex: 1 1 30%; }

@@ -3,7 +3,7 @@ import * as planck from 'planck';
 import { AMBIENT, DRAFT, GAS, H, LIQUID, N, NONE, NOTHING, P0, PART, POWDER, S, SOL, STATIC, W } from './sim/constants.js';
 import { ID, MATS } from './sim/materials.js';
 import { FIRE, SMOKE, stateAt } from './sim/tables.js';
-import { passPairs, sx, CONTACT, DEV_DEFAULT, ELECTRODE, G, HEATER, INJECTOR, INVERTER, LP, PLUG, PUMP, SENSE_C, SENSE_P, SENSE_T, SWITCH, VALVE, WIRE, bid, bodies, ddir, dset, fan, gate, life, lit, open, ox, st, type } from './sim/grid.js';
+import { DRAIN, SOURCE, dcount, dmat, dtemp, passPairs, sx, CONTACT, DEV_DEFAULT, ELECTRODE, G, HEATER, INJECTOR, INVERTER, LP, PLUG, PUMP, SENSE_C, SENSE_P, SENSE_T, SWITCH, VALVE, WIRE, bid, bodies, ddir, dset, fan, gate, life, lit, open, ox, st, type } from './sim/grid.js';
 import { made } from './sim/reactions.js';
 import { flux, nFast, nX, nY } from './sim/neutrons.js';
 
@@ -29,8 +29,9 @@ import { restore, snapshot, step } from './sim/world.js';
 import { alloyName, massOf, massShare, meltWith, pct, solute } from './sim/alloys.js';
 import { isBrittle, partStrength } from './sim/strength.js';
 import { MASS_SCALE, fmt, jointInfo, linkInfo, partInfo } from './sim/info.js';
-import { addBody, cellsRect, draft, finishPart, floodRegion, lineCells, makePart, paint, passedLast } from './sim/editing.js';
+import { DEV_TOOLS, addBody, cellsRect, draft, finishPart, floodRegion, lineCells, makePart, paint, passedLast } from './sim/editing.js';
 import { loadPreset } from './sim/scenes.js';
+import { setSource } from './sim/sources.js';
 import { clipJoints, clipPicture, cloneClip, copyRegion, cutRegion, mirrorClip, mirrorClipV, pasteClip, turnClip } from './sim/clip.js';
 
 // ---------- rendering and input ----------
@@ -73,6 +74,8 @@ const TOOL_HINTS = {
   fan: 'Paint a patch of fan in open space. Arrow buttons or arrow keys set which way it blows.',
   heat: 'Hold on anything to heat it. Metals melt at their real melting points.',
   cool: 'Hold on anything to chill it. Water freezes, and gases turn liquid if you go cold enough.',
+  source: 'Paint a source. It keeps making the first thing that touches it, or pick its material in its panel (Move tool, click it).',
+  drain: 'Paint a drain. It takes away everything loose that reaches it; choose what it takes in its panel (Move tool, click it).',
   select: 'Drag a box around what to copy. Then Ctrl+C copies, Ctrl+X cuts, Delete clears it, and Stamps keeps it. Parts partly inside come whole.',
   move: 'Drag a part to move it. Q and E or the mouse wheel turn it. Click a joint to edit it.',
   hinge: 'Click where two parts meet to pin them, or on one part to pin it to the background. Snaps to centres and joints.',
@@ -203,6 +206,8 @@ function render() {
         else if (fd === INVERTER) { er = 199; eg = 125; eb = 255; k = 0.7; }
         else if (fd === PUMP) { er = 58; eg = 123; eb = 213; k = s === LIQUID ? 0.35 : 0.6; }
         else if (fd === ELECTRODE) { er = 201; eg = 209; eb = 217; k = 0.6; }
+        else if (fd === SOURCE) { er = 79; eg = 208; eb = 138; k = s === NONE ? 0.55 : 0.3; }
+        else if (fd === DRAIN) { er = 107; eg = 79; eb = 196; k = s === NONE ? 0.7 : 0.4; }
         else if (fd === SWITCH) { if (dset[i]) { er = 120; eg = 230; eb = 90; k = 0.85; } else { er = 150; eg = 60; eb = 52; k = 0.85; } }
         else { er = 92; eg = 200; eb = 120; k = s === STATIC ? 0.5 : 0.25; }
         if (devMask[i]) { er = 242; eg = 163; eb = 58; k = 0.85; }
@@ -625,9 +630,9 @@ function partMat() {
   return !m.fixed && !m.special && (s === STATIC || s === POWDER) ? curMat : ID.Fe;
 }
 
-const BRUSHED = { brush: 1, part: 1, fire: 1, heat: 1, cool: 1, fan: 1, erase: 1, contact: 1, wire: 1, plug: 1, injector: 1, valve: 1, switch: 1, heater: 1, sensor: 1, inverter: 1, pump: 1, electrode: 1 };
+const BRUSHED = { brush: 1, part: 1, fire: 1, heat: 1, cool: 1, fan: 1, erase: 1, contact: 1, wire: 1, plug: 1, injector: 1, valve: 1, switch: 1, heater: 1, sensor: 1, inverter: 1, pump: 1, electrode: 1, source: 1, drain: 1 };
 const toolAlloy = () => curAlloy && (tool === 'brush' || tool === 'part' || tool === 'block') ? curAlloy : null;
-function dab(x, y) { paint(x, y, tool, brush - 1, tool === 'part' ? partMat() : tool === 'fan' ? fanDir : curMat, false, toolAlloy()); }
+function dab(x, y) { paint(x, y, tool, brush - 1, toolMat(), false, toolAlloy()); }
 function stroke(x0, y0, x1, y1) {
   const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
   for (let k = 0; k <= n; k++) dab(Math.round(x0 + (x1 - x0) * k / n), Math.round(y0 + (y1 - y0) * k / n));
@@ -678,6 +683,8 @@ function devName(i) {
   if (d === INVERTER) return 'Inverter facing ' + face;
   if (d === PUMP) return 'Pump facing ' + face + ', ' + dset[i] + '/frame';
   if (d === ELECTRODE) return 'Electrode';
+  if (d === SOURCE) return 'Source' + (dmat[i] ? ' of ' + MATS[dmat[i]].name.toLowerCase() : '') + ', ' + dset[i] + '%';
+  if (d === DRAIN) return 'Drain';
   return ['Contact', 'Wire', 'Spark plug'][d - CONTACT];
 }
 function deviceAt(x, y) {
@@ -693,7 +700,7 @@ function deviceAt(x, y) {
         const qx = cx + ex, qy = cy + ey;
         if (qx < 0 || qx >= W || qy < 0 || qy >= H) continue;
         const q = qy * W + qx;
-        if (fan[q] === d && dset[q] === dset[i] && ddir[q] === ddir[i] && !seen.has(q)) { seen.add(q); cells.push(q); }   // same kind, same setting
+        if (fan[q] === d && dset[q] === dset[i] && ddir[q] === ddir[i] && dmat[q] === dmat[i] && !seen.has(q)) { seen.add(q); cells.push(q); }   // same kind, same setting
       }
     }
     return { dev: d, cells };
@@ -712,15 +719,15 @@ const insDevRange = document.getElementById('insDevRange');
 const insDevNum = document.getElementById('insDevNum');
 const insSwitch = document.getElementById('insSwitch');
 const insSense = document.getElementById('insSense'), insDir = document.getElementById('insDir'), insSpring = document.getElementById('insSpring');
-const DEV_MAX = { [VALVE]: 100, [INJECTOR]: 40, [HEATER]: 2550, [SENSE_T]: 2550, [SENSE_P]: 25.5, [PUMP]: 20 };
+const DEV_MAX = { [SOURCE]: 100, [VALVE]: 100, [INJECTOR]: 40, [HEATER]: 2550, [SENSE_T]: 2550, [SENSE_P]: 25.5, [PUMP]: 20 };
 // what is stored is the shown value divided by this: heaters and heat sensors in tens of degrees, pressure in tenths of an atmosphere
 const DEV_SCALE = { [HEATER]: 10, [SENSE_T]: 10, [SENSE_P]: 0.1 };
-const DEV_NAME = { [VALVE]: 'Valve', [INJECTOR]: 'Injector', [HEATER]: 'Heater', [SWITCH]: 'Switch', [SENSE_T]: 'Heat sensor', [SENSE_P]: 'Pressure sensor', [SENSE_C]: 'Touch sensor', [INVERTER]: 'Inverter', [PUMP]: 'Pump', [ELECTRODE]: 'Electrode' };
-const DEV_LABEL = { [VALVE]: 'Opens to, %', [HEATER]: 'Holds at, °C', [INJECTOR]: 'Puffs per frame', [SENSE_T]: 'Trips at, °C', [SENSE_P]: 'Trips at, atm', [PUMP]: 'Cells per frame' };
+const DEV_NAME = { [SOURCE]: 'Source', [DRAIN]: 'Drain', [VALVE]: 'Valve', [INJECTOR]: 'Injector', [HEATER]: 'Heater', [SWITCH]: 'Switch', [SENSE_T]: 'Heat sensor', [SENSE_P]: 'Pressure sensor', [SENSE_C]: 'Touch sensor', [INVERTER]: 'Inverter', [PUMP]: 'Pump', [ELECTRODE]: 'Electrode' };
+const DEV_LABEL = { [SOURCE]: 'Fills its cells, % a frame', [VALVE]: 'Opens to, %', [HEATER]: 'Holds at, °C', [INJECTOR]: 'Puffs per frame', [SENSE_T]: 'Trips at, °C', [SENSE_P]: 'Trips at, atm', [PUMP]: 'Cells per frame' };
 function showInspector() {
   if (!sel) { ins.hidden = true; return; }
   ins.hidden = false;
-  insDev.hidden = true; insSwitch.hidden = true; insSense.hidden = true; insDir.hidden = true; insSpring.hidden = true;
+  insDev.hidden = true; insSwitch.hidden = true; insSense.hidden = true; insDir.hidden = true; insSpring.hidden = true; insSource.hidden = true; insDrain.hidden = true;
   if (sel.dev) {
     const d = sel.dev, v = dset[sel.cells[0]];
     insKind.hidden = true; insMotor.hidden = true; insRotate.hidden = true;
@@ -736,15 +743,22 @@ function showInspector() {
       : d === INVERTER ? 'Powers the wire in front of it whenever the wire behind it is not powered.'
       : d === PUMP ? 'Pushes liquid the way it faces while its circuit is live. Nothing flows back through it.'
       : d === ELECTRODE ? 'Splits a liquid compound touching it into its elements while its circuit is live.'
+      : d === SOURCE ? 'Keeps making a material in its empty cells. Wired into a circuit, it runs only while the circuit is live.'
+      : d === DRAIN ? 'Takes away what reaches it. Wired into a circuit, it runs only while the circuit is live.'
       : d === INJECTOR ? 'Sprays this many puffs a frame while its circuit is live, from whatever its line touches in the tank.'
       : 'While on, everything wired to it is live.') + ' ' + sel.cells.length + (sel.cells.length === 1 ? ' cell' : ' cells') + '.';
-    if (d === SENSE_C || d === INVERTER || d === ELECTRODE) {
+    if (d === DRAIN) {
+      insDrain.hidden = false;
+      insDrain.querySelectorAll('[data-drain]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.drain === v ? 'true' : 'false'));
+      showDrainCount();
+    } else if (d === SENSE_C || d === INVERTER || d === ELECTRODE) {
       // nothing to set but the kind and the way it faces
     } else if (d === SWITCH) {
       insSwitch.hidden = false;
       insSwitch.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', (+b.dataset.on === (v ? 1 : 0)) ? 'true' : 'false'));
     } else {
       insDev.hidden = false;
+      if (d === SOURCE) showSourceWhat();
       insDevLabel.textContent = DEV_LABEL[d];
       const sc = DEV_SCALE[d] || 1;
       insDevRange.max = DEV_MAX[d];
@@ -902,6 +916,49 @@ for (const [id, lo, hi] of [['insHz', 0.05, 60], ['insDamp', 0, 1], ['insLen', 0
   box.addEventListener('focus', () => box.select());
 }
 insSwitch.querySelectorAll('button').forEach(b => b.addEventListener('click', () => setDevice(+b.dataset.on)));
+// ---------- sources and drains ----------
+const insSource = document.getElementById('insSource'), insDrain = document.getElementById('insDrain');
+const insSourceT = document.getElementById('insSourceT');
+function showSourceWhat() {
+  insSource.hidden = false;
+  const c = sel.cells[0], m = dmat[c];
+  document.getElementById('insSourceWhat').textContent = m ? 'Makes ' + MATS[m].name.toLowerCase() + ' at ' + dtemp[c] + ' °C.' : 'Not set yet: it will make the first thing that touches it.';
+  insSourceT.value = m ? dtemp[c] : '';
+  insSourceT.disabled = !m;
+  document.getElementById('insSourceUse').textContent = 'Make ' + (curAlloy ? MATS[curMat].name : MATS[curMat].name).toLowerCase();
+}
+function showDrainCount() {
+  if (!sel || sel.dev !== DRAIN) return;
+  let n = 0;
+  for (const c of sel.cells) n += dcount[c];
+  document.getElementById('insDrainCount').textContent = 'Taken in so far: ' + Math.round(n).toLocaleString() + (n === 1 ? ' cell' : ' cells') + '.';
+}
+// (a device is found again by its cells: dmat is part of what makes cells one device, so keep the selection's cells)
+document.getElementById('insSourceUse').addEventListener('click', () => {
+  if (!sel || sel.dev !== SOURCE) return;
+  const m = MATS[curMat];
+  if (m.special && m.special !== 'neutron') { setHint('A source cannot make ' + m.name.toLowerCase() + '.'); return; }
+  setSource(sel.cells, curMat, AMBIENT);
+  showInspector();
+});
+document.getElementById('insSourceLearn').addEventListener('click', () => {
+  if (!sel || sel.dev !== SOURCE) return;
+  setSource(sel.cells, 0, 0);
+  showInspector();
+});
+insSourceT.addEventListener('change', () => {
+  if (!sel || sel.dev !== SOURCE || !dmat[sel.cells[0]]) return;
+  const v = Number(insSourceT.value.trim());
+  if (insSourceT.value.trim() !== '' && Number.isFinite(v)) setSource(sel.cells, dmat[sel.cells[0]], Math.max(-273, Math.min(30000, v)));
+  else setHint('The temperature needs a number of °C.');
+  showInspector();
+});
+insSourceT.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === 'Escape') insSourceT.blur(); });
+insDrain.querySelectorAll('[data-drain]').forEach(b => b.addEventListener('click', () => {
+  if (!sel || sel.dev !== DRAIN) return;
+  for (const c of sel.cells) dset[c] = +b.dataset.drain;
+  showInspector();
+}));
 // a sensor changes kind in place; its setting starts over at that kind's usual value
 insSense.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
   if (!sel || !sel.dev) return;
@@ -1458,7 +1515,8 @@ function shapeCells() {
   }
   return out;
 }
-const toolMat = () => tool === 'part' ? partMat() : tool === 'fan' ? fanDir : curMat;
+// (device tools get no value: a new valve, heater or source starts at its usual setting, not at a material's number)
+const toolMat = () => tool === 'part' ? partMat() : tool === 'fan' ? fanDir : DEV_TOOLS[tool] ? undefined : curMat;
 function paintCells(cells) { const m = toolMat(), a = toolAlloy(); for (const i of cells) paint(i % W, (i / W) | 0, tool, 0, m, true, a); }
 function applyShape() { paintCells(shapeCells()); }
 function floodFill(x, y) {
@@ -1663,6 +1721,7 @@ function frame() {
   snap = hoverX >= 0 && (tool === 'hinge' || tool === 'motor' || tool === 'weld' || tool === 'slider' || tool === 'spring') ? snapAt(hoverFX, hoverFY) : null;
   render();
   if (sel && sel.rec && frameNo % 10 === 0) insSub.textContent = jointSub(sel.rec);
+  if (sel && sel.dev === DRAIN && frameNo % 10 === 0) showDrainCount();
   if (playing && stepped) sampleGraph();
   if (sel && infoFor === sel && frameNo % 6 === 0) { updateInfo(); drawGraph(); }
   if (G.broke) {
@@ -1884,7 +1943,7 @@ window.addEventListener('keydown', ev => {
 // Stamps are clips kept by the browser, with a small picture of each.
 let selBox = null, clipboard = null, pasting = null;
 const STAMPS_KEY = 'powder-works-stamps';
-const DEV_RGB = { [CONTACT]: [214, 176, 64], [WIRE]: [176, 102, 58], [PLUG]: [225, 232, 240], [INJECTOR]: [168, 116, 222], [VALVE]: [92, 200, 120], [SWITCH]: [120, 230, 90],
+const DEV_RGB = { [SOURCE]: [79, 208, 138], [DRAIN]: [107, 79, 196], [CONTACT]: [214, 176, 64], [WIRE]: [176, 102, 58], [PLUG]: [225, 232, 240], [INJECTOR]: [168, 116, 222], [VALVE]: [92, 200, 120], [SWITCH]: [120, 230, 90],
   [HEATER]: [214, 92, 56], [SENSE_T]: [79, 209, 197], [SENSE_P]: [79, 209, 197], [SENSE_C]: [79, 209, 197], [INVERTER]: [199, 125, 255], [PUMP]: [58, 123, 213], [ELECTRODE]: [201, 209, 217] };
 const boxOf = b => ({ x0: Math.min(b.x0, b.x1), y0: Math.min(b.y0, b.y1), x1: Math.max(b.x0, b.x1), y1: Math.max(b.y0, b.y1) });
 
