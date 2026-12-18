@@ -1881,6 +1881,7 @@ async function openBench(file) {
     }
     for (const b of snap.bodies) b.mat = map[b.mat] || ID.Fe;
     if (snap.sol) for (let i = 0; i < snap.sol.length; i++) { snap.sol[i] = map[snap.sol[i]] || 0; snap.sh[i] = map[snap.sh[i]] || 0; }
+    if (snap.dmat) for (let i = 0; i < snap.dmat.length; i++) if (snap.dmat[i]) snap.dmat[i] = map[snap.dmat[i]] || 0;   // what each source makes
     pushUndo();
     drag = null; down = false; select(null);
     restore(snap);
