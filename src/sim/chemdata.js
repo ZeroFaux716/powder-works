@@ -1,5 +1,6 @@
 // Compounds worked out from the elements, and the hydroxides and acids, added to the material table.
 import { CHEM_DATA, ID, MATS, def } from './materials.js';
+import { CPD_DATA } from './cpd.gen.js';
 
 // ---------- chemistry: compounds worked out from the elements ----------
 // Two elements react when one pulls on electrons much harder than the other (electronegativity).
@@ -109,6 +110,13 @@ export function planCompound(a, b) {
     lift = mass < 29 ? 1 : -1;
     color = CPD_COLOR[plain] || (B === 'Br' ? [150, 90, 50] : B === 'I' ? [110, 70, 120] : B === 'Cl' ? [214, 226, 180] : B === 'S' ? [222, 214, 150] : [210, 214, 220]);
     k = 0.2; cap = 0.6;
+  }
+  // Measured melting points, boiling points and densities where the handbooks have them, and for the rest
+  // estimates learnt from those (tools/gen_cpd.py, tools/cpd-report.md); the rule of thumb above is the fallback
+  const data = CPD_DATA[plain];
+  if (data) {
+    melt = data[0]; boil = data[1];
+    if (data[2]) dens = data[2];
   }
   // name
   const nA = mA.name, an = ANION_NAME[B];
