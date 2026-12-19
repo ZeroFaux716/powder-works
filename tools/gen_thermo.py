@@ -8,6 +8,8 @@ family by family, elements and phase changes by Dulong-Petit, Richards' and Trou
 important compounds NASA lacks use standard textbook values.
 
     node tools/dump_chem.mjs > tools/chem_materials.json
+    node tools/dump_cpd.mjs > tools/cpd_list.json          # (also writes tools/elements_props.json)
+    pip install chemicals scikit-learn                     # handbook values and the tree estimate
     python3 tools/gen_thermo.py <cantera>/data      # writes src/sim/thermo.gen.js and tools/thermo-report.md
 """
 import json, math, os, sys
@@ -155,6 +157,42 @@ for m in mats:
         result[m['key']] = [stable(sps, T) for T in TG]
         src[m['key']] = 'nasa'
 
+# ---------- handbook values for compounds NASA lacks ----------
+# Heats of formation and standard entropies from the open `chemicals` library (Caleb Bell), which gathers
+# published tables (CRC Handbook, Yaws and others): enough to know when a compound is stable and when it
+# falls apart. Taken with the game's melting and boiling points, as the estimates below are.
+# (pip install chemicals; without it this step is skipped)
+DSF_ATOM = 9.2                      # Richards' rule: entropy of melting per atom, J/mol K
+DSV = 88.0                          # Trouton's rule: entropy of boiling, J/mol K
+handbook = {}
+try:
+    import warnings
+    warnings.filterwarnings('ignore')
+    from chemicals import identifiers, reaction
+    from chemicals.elements import atoms_to_Hill
+    _db = identifiers.pubchem_db
+    _db.finish_loading()
+    for m in mats:
+        if m['key'] in result or m.get('element') or not m.get('B') or formula(m['comp']) in TEXTBOOK:
+            continue
+        r = _db.formula_index.get(atoms_to_Hill(dict(m['comp'])))
+        if not r:
+            continue
+        hf = reaction.Hfs(r.CASs)
+        if hf is None:
+            continue
+        handbook[m['key']] = (hf / 1000, reaction.S0s(r.CASs), r.common_name)
+except ImportError:
+    print('(chemicals not installed: no handbook values)', file=sys.stderr)
+
+def condensed(m, H, S):
+    comp, n = m['comp'], atoms(m['comp'])
+    tm = m['melt'] + 273.15 if m['melt'] is not None and m['melt'] < 9000 else None
+    tb = m['boil'] + 273.15 if m['boil'] is not None and m['boil'] < 9000 else None
+    state = start_state(m)
+    cp = 3 * R * n if state != 'gas' else R * (2.5 + 1.5 * n)    # Dulong-Petit / Neumann-Kopp; ideal gas
+    return piecewise(H * 1000, S, cp, tm, tb, DSF_ATOM * n, DSV, state)
+
 # ---------- fits on the compounds with real data ----------
 def h298(key):
     return result[key][0][1] / 1000                               # kJ/mol (elements in their reference state are 0)
@@ -168,6 +206,11 @@ for m in mats:
     if m.get('element') and m['key'] in result:
         S_ELEM[next(iter(m['comp']))] = s298(m['key'])
 
+for m in mats:
+    hb = handbook.get(m['key'])
+    if hb and hb[1] is not None:
+        result[m['key']] = condensed(m, hb[0], hb[1])
+        src[m['key']] = 'handbook'
 real = [m for m in mats if m['key'] in result and m.get('B') and m.get('bonds')]
 
 def lstsq(pts):
@@ -238,16 +281,50 @@ def est_s(m, sfit):
 
 HFIT, SFIT = fit_h(real), fit_s(real)
 
+# A stronger estimate of the heat of formation, when scikit-learn is there: boosted trees learn the heat per
+# bond from the electronegativities, the charge, the counts of atoms and each element's place in the periodic
+# table and own melting and boiling points and density (tools/elements_props.json, from tools/dump_cpd.mjs).
+# Cross-checked on compounds it was not trained on, it is about a third closer than the rule above.
+TREE = None
+try:
+    from sklearn.ensemble import GradientBoostingRegressor
+    from chemicals.elements import periodic_table
+    EL = json.load(open(os.path.join(HERE, 'elements_props.json')))
+    def tree_feats(m):
+        A, B = m['A'], m['B']; a, b = EL[A], EL[B]
+        return [m['dX'], m['dX'] ** 2, charge(m), m['bonds'], m['comp'][A], m['comp'][B], a['z'], b['z'], a['melt'], a['boil'], a['dens'],
+                b['melt'], b['boil'], periodic_table[A].group or 3, periodic_table[A].period, periodic_table[B].group or 0, periodic_table[B].period]
+    def tree_fit(pool):
+        return GradientBoostingRegressor(n_estimators=500, max_depth=3, learning_rate=0.04, subsample=0.8, random_state=1).fit(
+            [tree_feats(m) for m in pool], [h298(m['key']) / m['bonds'] for m in pool])
+    TREE = tree_fit(real)
+except ImportError:
+    print('(scikit-learn not installed: heats of formation from the per-family rule)', file=sys.stderr)
+
+def estimate_h(m, tree=None, fits=None):
+    t = tree if tree is not None else TREE
+    if t is not None and m['A'] in EL and m['B'] in EL:
+        return float(t.predict([tree_feats(m)])[0]) * m['bonds']
+    return est_h(m, fits or HFIT)
+# handbook compounds with a heat of formation but no entropy: the entropy is estimated
+for m in mats:
+    hb = handbook.get(m['key'])
+    if hb and hb[1] is None and m['key'] not in result:
+        result[m['key']] = condensed(m, hb[0], est_s(m, SFIT))
+        src[m['key']] = 'handbook'
+
 # leave-one-out errors: how well the estimate would do on a compound it had not seen
+# how good the estimates are on compounds they were not fitted to: a five-fold cross-check
 loo = []
-for k, m in enumerate(real):
-    rest = real[:k] + real[k + 1:]
-    eh = est_h(m, fit_h(rest)); es = est_s(m, fit_s(rest))
-    loo.append((m, h298(m['key']), eh, s298(m['key']), es))
+for k in range(5):
+    test = real[k::5]
+    rest = [m for m in real if m not in test]
+    tree = tree_fit(rest) if TREE is not None else None
+    hf, sf = fit_h(rest), fit_s(rest)
+    for m in test:
+        loo.append((m, h298(m['key']), estimate_h(m, tree, hf), s298(m['key']), est_s(m, sf)))
 
 # ---------- estimates for everything else ----------
-DSF_ATOM = 9.2                      # Richards' rule: entropy of melting per atom, J/mol K
-DSV = 88.0                          # Trouton's rule: entropy of boiling, J/mol K
 for m in mats:
     if m['key'] in result:
         continue
@@ -265,18 +342,18 @@ for m in mats:
     elif formula(comp) in TEXTBOOK:
         H, S = TEXTBOOK[formula(comp)]; how = 'textbook'
     elif m.get('B'):
-        H, S, how = est_h(m, HFIT), est_s(m, SFIT), 'estimate'
+        H, S, how = estimate_h(m), est_s(m, SFIT), 'estimate'
     else:
         continue                                                  # (nothing left without a formula family)
     result[m['key']] = piecewise(H * 1000, S, cp, tm, tb, DSF_ATOM * n, DSV, state)
     src[m['key']] = how
 
 # ---------- write the table ----------
-SRC = {'nasa': 0, 'textbook': 1, 'estimate': 2}
+SRC = {'nasa': 0, 'textbook': 1, 'estimate': 2, 'handbook': 3}
 lines = ['// Generated by tools/gen_thermo.py from NASA TM-4513 thermodynamic data (via Cantera) and fitted',
          '// estimates. Do not edit by hand.',
          '// For each material: [source, H at each temperature..., G at each temperature...], per formula unit, kJ/mol.',
-         '// source: 0 NASA tables, 1 textbook value, 2 estimate. H is 0 for elements in their usual form at 298 K.',
+         '// source: 0 NASA tables, 1 textbook value, 2 estimate, 3 handbook heat of formation (chemicals library). H is 0 for elements in their usual form at 298 K.',
          'export const THERMO_T = ' + json.dumps(TG) + ';',
          'export const THERMO = {']
 for m in mats:
@@ -313,17 +390,17 @@ def crossing(side_l, side_r, lo=300, hi=3500):
 key_of = {formula(m['comp']): m['key'] for m in mats}
 k = lambda f: key_of.get(f, 'cpd_' + f)
 rep = ['# Energy data report', '',
-       'Generated by `tools/gen_thermo.py`. Sources: NASA TM-4513 tables (via Cantera), a few textbook values,',
-       'and estimates fitted to the real values.', '']
+       'Generated by `tools/gen_thermo.py`. Sources: NASA TM-4513 tables (via Cantera), handbook heats of formation',
+       'and entropies (the open chemicals library), a few textbook values, and estimates fitted to the real values.', '']
 counts = {}
 for m in mats:
     if m['key'] in src:
         kind = 'element' if m.get('element') else 'compound'
         counts.setdefault((kind, src[m['key']]), 0)
         counts[(kind, src[m['key']])] += 1
-rep += ['## Where the numbers come from', '', '| | NASA | textbook | estimate |', '|---|---|---|---|']
+rep += ['## Where the numbers come from', '', '| | NASA | handbook | textbook | estimate |', '|---|---|---|---|---|']
 for kind in ('element', 'compound'):
-    rep.append('| %ss | %d | %d | %d |' % (kind, counts.get((kind, 'nasa'), 0), counts.get((kind, 'textbook'), 0), counts.get((kind, 'estimate'), 0)))
+    rep.append('| %ss | %d | %d | %d | %d |' % (kind, counts.get((kind, 'nasa'), 0), counts.get((kind, 'handbook'), 0), counts.get((kind, 'textbook'), 0), counts.get((kind, 'estimate'), 0)))
 missing = [m['key'] for m in mats if m['key'] not in result]
 rep += ['', 'Not covered: ' + (', '.join(missing) if missing else 'none') + '.', '']
 
@@ -333,11 +410,12 @@ errs_s = sorted(abs(e - r) for _, _, _, r, e in loo)
 med = lambda a: a[len(a) // 2]
 p80 = lambda a: a[int(len(a) * 0.8)]
 rep += ['## How good the estimates are', '',
-        'Each of the %d compounds with real data was estimated from a fit to the other ones (leave one out):' % len(loo), '',
+        'Each of the %d compounds with real data was estimated by models fitted to the others (five-fold cross-check):' % len(loo), '',
         '| | typical error (median) | 4 in 5 within |', '|---|---|---|',
         '| enthalpy of formation | %.0f kJ/mol (%.0f%%) | %.0f kJ/mol |' % (med(errs_h), 100 * med(rel_h), p80(errs_h)),
         '| entropy at 25 °C | %.0f J/mol K | %.0f J/mol K |' % (med(errs_s), p80(errs_s)), '',
-        'Fitted rule, per family of the electron-taking element B: dHf = bonds x (b + a x dX^2 + c x q), dX the',
+        'Heats of formation come from boosted trees (scikit-learn) where it is installed, else from this fitted rule,',
+        'per family of the electron-taking element B: dHf = bonds x (b + a x dX^2 + c x q), dX the',
         'electronegativity difference, q the metal\'s charge, bonds = atoms of B x its usual charge.', '',
         '| family | a | b | c | compounds |', '|---|---|---|---|---|']
 famcount = {}

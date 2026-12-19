@@ -26,3 +26,26 @@ test('every compound melts below where it boils, and every one has data', () => 
     assert.ok(m.dens > 0.3 && m.dens < 20, m.made.plain + ' density ' + m.dens);
   }
 });
+
+test('hydrides hold together when warm and give off hydrogen when hot, near their real temperatures', async () => {
+  const { ENERGY } = await import('../../src/sim/energy.js');
+  const { run } = await import('./helpers.js');
+  const { st, type } = await import('../../src/sim/grid.js');
+  const { temp } = await import('../../src/sim/flow.js');
+  const { ID } = await import('../../src/sim/materials.js');
+  // (real: sodium hydride about 425 °C, magnesium hydride about 290 °C)
+  assert.ok(Math.abs(ENERGY[cpd('NaH').id].unstableAbove - 425) <= 100);
+  assert.ok(Math.abs(ENERGY[cpd('MgH2').id].unstableAbove - 290) <= 100);
+  // a block held at a temperature for two seconds: how much hydride is left (the hydrogen it gives off
+  // burns in the air to water while it is hot)
+  const left = T => {
+    Sim.loadPreset('blank');
+    Sim.fill(110, 120, 130, 140, 'cpd_NaH');
+    for (let f = 0; f < 120; f++) { for (let i = 0; i < st.length; i++) if (type[i] === cpd('NaH').id) temp[i] = T; run(1); }
+    let n = 0; for (let i = 0; i < st.length; i++) if (st[i] && type[i] === cpd('NaH').id) n++;
+    return n;
+  };
+  assert.ok(left(250) > 430, 'warm: it holds together');
+  assert.ok(left(650) < 50, 'hot: it falls apart into sodium and hydrogen');
+  void ID;
+});
