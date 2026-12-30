@@ -31,6 +31,8 @@ export * from './cells.js';
 export * from './flow.js';
 export * from './parts.js';
 export * from './joints.js';
+export { amps, volts, losses, charge, mutualV } from './power.js';
+export { emf } from './magnetism.js';
 export * from './world.js';
 export * from './editing.js';
 export * from './scenes.js';

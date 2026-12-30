@@ -3,7 +3,9 @@ import * as planck from 'planck';
 import { AMBIENT, DRAFT, GAS, H, LIQUID, N, NONE, NOTHING, P0, PART, POWDER, S, SOL, STATIC, W } from './sim/constants.js';
 import { ID, MATS } from './sim/materials.js';
 import { FIRE, SMOKE, stateAt } from './sim/tables.js';
-import { DRAIN, SOURCE, dcount, dmat, dtemp, passPairs, sx, CONTACT, DEV_DEFAULT, ELECTRODE, G, HEATER, INJECTOR, INVERTER, LP, PLUG, PUMP, SENSE_C, SENSE_P, SENSE_T, SWITCH, VALVE, WIRE, bid, bodies, ddir, dset, fan, gate, life, lit, open, ox, st, type } from './sim/grid.js';
+import { emf, fieldAt, fieldSources, dipole } from './sim/magnetism.js';
+import { volts, amps, charge, losses, mutualV, wireR } from './sim/power.js';
+import { excess, arc, AC, BATTERY, BREAKER, CABLE, CAPACITOR, INDUCTOR, POWER_PUMP, RESISTOR, WINDING, COIL, PICKUP, DRAIN, SOURCE, dcount, dmat, dtemp, passPairs, sx, CONTACT, DEV_DEFAULT, ELECTRODE, G, HEATER, INJECTOR, INVERTER, LP, PLUG, PUMP, SENSE_C, SENSE_P, SENSE_T, SWITCH, VALVE, WIRE, bid, bodies, ddir, dset, fan, gate, life, lit, open, ox, st, type } from './sim/grid.js';
 import { made } from './sim/reactions.js';
 import { flux, nFast, nX, nY } from './sim/neutrons.js';
 
@@ -52,6 +54,10 @@ const HINTS = {
   components: 'Press Play. A pump fills the high tank until the water touches a sensor; electrodes split water (switch on); a heat sensor keeps a pot at 90 °C; a spring relief valve vents a heated chamber (switch on).',
   refinery: 'Press Play and wait. The crude boils off fraction by fraction: gasoline, kerosene and diesel collect in the three jars, fuel gas in the holder on top, tar stays in the pot. Click a heater with Move to change it.',
   chem: 'Press Play. Sodium meets chlorine (top left); zinc dissolves in acid (bottom left); heat one end of the iron and sulfur mix; switch on the crucible heaters to smelt iron from rust and charcoal; the plant on the right: both feeds, then the spark.',
+  transformer: 'Press Play. Click W to change turns or the green breaker to disconnect the load.',
+  overload: 'Press Play. The thin link on the left melts. Open the right breaker to stop the arc.',
+  alternator: 'Play, then click the green breaker to cut the load. Click R to change resistance.',
+  station: 'Press Play. Fuel drives the flywheel. The flywheel induces voltage in the winding. Open the breaker to cut pump power.',
   engine: 'Press Play. To throttle, pick Move and click the green valve under the air duct (or the injector line) and turn it down. The flywheel lobe times the spark, fuel and exhaust.',
   crank: 'Building. Press Play, then touch the gasoline in the cylinder with Fire.',
   cylinder: 'Building. Press Play, then touch the gasoline inside the cylinder with Fire.',
@@ -88,11 +94,25 @@ const TOOL_HINTS = {
   spring: 'Press on a part and drag to where the other end goes: another part, or empty background. Click its middle with Move to set stiffness and length.',
   sensor: 'Paint a sensor and wire it up. It powers its circuit while it is past its setting: heat (150 °C to start), pressure or touch. Click it with Move to change it.',
   inverter: 'Paint an inverter between two wires. It powers the wire in front whenever the wire behind is not powered. The arrows by Fan set which way it faces.',
+  magnet: 'Click a rigid part to magnetize it. Click again to reverse its poles, then again to remove the magnet.',
+  thin: 'Paint over a cable to make a thin link. It heats faster and melts at 1085 °C.',
+  core: 'Draw a continuous iron path behind two windings to link their magnetic flux.',
+  cable: 'Draw a closed cable loop. Drop components onto straight sections. Cables connect along edges. Use Shift to draw a line.',
+  battery: 'Click a straight cable to insert a DC supply. The arrow points toward positive. Use arrow keys to orient it.',
+  ac: 'Click a cable to insert a 0.5 Hz sine supply. Use Move to change peak voltage.',
+  breaker: 'Click a cable to insert a breaker. Click it with Move to open or close the loop.',
+  resistor: 'Click a cable to insert resistance. Use Move to set ohms and see instantaneous power.',
+  capacitor: 'Click a cable to insert a capacitor. Use Move to set millifarads and see stored energy.',
+  inductor: 'Click a cable to insert an inductor. Use Move to set millihenries and see stored energy.',
+  winding: 'Insert into a closed cable loop near a magnet. Arrow keys set the axis. Current applies torque and motion induces voltage.',
+  powerpump: 'Insert into a cable loop beside a logic wire or pump. The drive converts absorbed power to control pulses.',
+  coil: 'Logic device. For power circuits use Winding. Wire a field coil to a switch to push or turn magnets. Use Move to adjust strength and direction.',
+  pickup: 'Logic sensor. For variable loads use Winding. Paint near a moving magnet and wire to a device. Use Move to set winding direction and turns. Each loop rectifies both polarities.',
   pump: 'Paint a pump into a pipe and wire it up. While live it pushes liquid the way it faces, up hill too; nothing flows back through it. The arrows by Fan set the way.',
   electrode: 'Paint electrodes into a liquid compound and wire them up. While live they split it: water into hydrogen and oxygen, molten salt into sodium and chlorine.'
 };
 
-let tool = 'fire', view = 0, playing = false, brush = 3, preset = 'engine', curMat = ID.sand;
+let tool = 'fire', view = 0, playing = false, brush = 3, preset = 'transformer', curMat = ID.sand;
 // an alloy picked from Made so far: { h: metal id, s: dissolved id, x: atom fraction, name, wt: share by mass }
 let curAlloy = null;
 let down = false, lastX = -1, lastY = -1, hoverX = -1, hoverY = -1, hoverFX = -1, hoverFY = -1, dragX = 0, dragY = 0;
@@ -130,7 +150,7 @@ function label(t, s) {
 function render() {
   const selId = sel && sel.rb ? sel.rb.id : -1;
   for (let i = 0, o = 0; i < N; i++, o += 4) {
-    const t = type[i], s = st[i], T = temp[i];
+    const t = type[i], s = st[i], T = view===2 && fan[i]>=CABLE ? AMBIENT+excess[i] : temp[i];
     let r, g, b;
     if (view === 2) {
       if (T < AMBIENT) {
@@ -198,13 +218,21 @@ function render() {
         // electrics: dull when idle, bright while their circuit is live
         const hot = lit[i] >= 4;
         let er, eg, eb, k = 0.6;
-        if (fd === CONTACT) { er = 214; eg = 176; eb = 64; if (s === PART) k = 0.35; }
+        if (fd >= CABLE) {
+          const hotWire = Math.min(1,Math.max(0,excess[i]/760));
+          const thin = fd===CABLE && dset[i]===1;
+          er = thin ? 255 : 60+195*hotWire; eg = (thin ? 174 : 186)-112*hotWire;
+          eb = (thin ? 65 : 184)*(1-hotWire); k = 0.9;
+        }
+        else if (fd === CONTACT) { er = 214; eg = 176; eb = 64; if (s === PART) k = 0.35; }
         else if (fd === WIRE) { er = 176; eg = 102; eb = 58; k = 0.55; }
         else if (fd === PLUG) { er = 225; eg = 232; eb = 240; }
         else if (fd === INJECTOR) { er = 168; eg = 116; eb = 222; k = s === LIQUID ? 0.3 : 0.55; }
         else if (fd === HEATER) { er = 214; eg = 92; eb = 56; k = 0.2; }
         else if (fd >= SENSE_T && fd <= SENSE_C) { er = 79; eg = 209; eb = 197; k = 0.6; }
         else if (fd === INVERTER) { er = 199; eg = 125; eb = 255; k = 0.7; }
+        else if (fd === COIL) { er = 80; eg = 219; eb = 221; k = 0.9; }
+        else if (fd === PICKUP) { er = 255; eg = 145; eb = 77; k = 0.9; }
         else if (fd === PUMP) { er = 58; eg = 123; eb = 213; k = s === LIQUID ? 0.35 : 0.6; }
         else if (fd === ELECTRODE) { er = 201; eg = 209; eb = 217; k = 0.6; }
         else if (fd === SOURCE) { er = 79; eg = 208; eb = 138; k = s === NONE ? 0.55 : 0.3; }
@@ -337,12 +365,42 @@ const HISTORY = 600;                       // 10 s of frames
 let graphKey = null, history = [], infoFor = null;
 function readings() {
   if (!sel) return null;
+  if (sel.dev === CABLE) {
+    const i=sel.cells[0];
+    return [
+      {key:'thermal',label:'Temperature',value:AMBIENT+excess[i],unit:'°C',dp:1},
+      {key:'amps',label:'Current',value:amps[i],unit:'A',dp:3},
+      {key:'heat',label:'Heating',value:losses[i],unit:'W',dp:4},
+      {key:'ohms',label:'Resistance',value:1000*wireR(i),unit:'mΩ',dp:1}
+    ];
+  }
+  if (sel.dev > CABLE) {
+    const i = sel.cells[0], d = fan[i];
+    const list = [
+      { key:'volts', label:'Voltage', value:volts[i], unit:'V', dp:2 },
+      { key:'amps', label:'Current', value:amps[i], unit:'A', dp:3 },
+      { key:'watts', label:'Power', value:volts[i]*amps[i], unit:'W', dp:3, note:'Positive absorbs power, negative delivers it.' }
+    ];
+    if (d===BATTERY) list.push({key:'charge',label:'Remaining',value:charge(i)*100,unit:'%',dp:1});
+    list.push({key:'heat',label:'Heating',value:losses[i],unit:'W',dp:3});
+    list.push({key:'thermal',label:'Temperature',value:AMBIENT+excess[i],unit:'°C',dp:1});
+    if (d===INDUCTOR || d===WINDING) list.push({key:'mutual',label:'Mutual EMF',value:mutualV[i],unit:'V',dp:3});
+    if (d===CAPACITOR) list.push({key:'stored',label:'Stored',value:0.0005*dset[i]*dcount[i]**2,unit:'J',dp:4});
+    if (d===INDUCTOR) list.push({key:'stored',label:'Self energy',value:0.0005*dset[i]*dcount[i]**2,unit:'J',dp:4,note:'Air self-inductance only. Shared flux is excluded.'});
+    if (d===WINDING) {
+      list.push({key:'emf',label:'Motion EMF',value:emf[i],unit:'V',dp:2});
+      list.push({key:'converted',label:'To shaft',value:-amps[i]*emf[i],unit:'W',dp:3,note:'Negative means mechanical energy is being converted to electricity.'});
+    }
+    return list;
+  }
   if (sel.rb) return partInfo(sel.rb, jrecs.filter(r => r.A === sel.rb || r.B === sel.rb), partName);
   if (sel.rec && sel.rec.j) return jointInfo(sel.rec);
   if (sel.link) return linkInfo(sel.link);
   return null;
 }
 function defaultGraph() {
+  if (sel.dev === CABLE) return 'thermal';
+  if (sel.dev > CABLE) return sel.dev===RESISTOR ? 'watts' : 'amps';
   if (sel.link) return 's2';
   if (sel.rec) return sel.rec.kind === 'slider' ? 'vel' : sel.rec.kind === 'spring' ? 'force' : 'rpm';
   return jrecs.some(r => (r.A === sel.rb || r.B === sel.rb) && (r.kind === 'hinge' || r.kind === 'motor') && !r.B) ? 'spin' : 'speed';
@@ -510,11 +568,133 @@ function pickForLink(kind, fx, fy) {
   setHint(linkName(L) + ' made. Set its ratio in the panel.');
 }
 
+function drawMagnets() {
+  octx.save();
+  if (view === 5) {
+    const sources = fieldSources();
+    octx.strokeStyle = '#82f6ed';
+    octx.lineWidth = 1.6;
+    for (let y=4; y<H; y+=7) for (let x=4; x<W; x+=7) {
+      const [bx,by] = fieldAt(sources,x*S,y*S), strength = Math.hypot(bx,by);
+      if (strength < 0.002) continue;
+      octx.save();
+      octx.translate(x*OS,y*OS);
+      octx.rotate(Math.atan2(by,bx));
+      octx.globalAlpha = Math.min(1, Math.pow(strength,0.4)*2);
+      octx.beginPath();
+      octx.moveTo(-8,0); octx.lineTo(8,0);
+      octx.moveTo(3,-4); octx.lineTo(8,0); octx.lineTo(3,4);
+      octx.stroke();
+      octx.restore();
+    }
+  }
+  for (const rb of bodies.values()) if (rb.magnet) {
+    const m = dipole(rb);
+    octx.save();
+    octx.translate(m.x*OS/S,m.y*OS/S);
+    octx.rotate(Math.atan2(m.v,m.u));
+    const length = Math.max(9, Math.min(40,rb.w*OS*0.4));
+    octx.fillStyle = '#528cff'; octx.fillRect(-length,-4,length,8);
+    octx.fillStyle = '#ff5555'; octx.fillRect(0,-4,length,8);
+    octx.restore();
+  }
+  octx.restore();
+}
+const powerMark = { [AC]:'∿', [BATTERY]:'±', [RESISTOR]:'R', [INDUCTOR]:'L', [CAPACITOR]:'C', [WINDING]:'W', [POWER_PUMP]:'D' };
+function powerAt(x,y) {
+  for (let r=0;r<=2;r++) for (let dx=-r;dx<=r;dx++) for (let dy=-r;dy<=r;dy++) {
+    if (x+dx<0 || x+dx>=W) continue;
+    const i = (y+dy)*W+x+dx;
+    if (fan[i]>CABLE) return i;
+  }
+  return -1;
+}
+function drawPower() {
+  const g = octx;
+  g.save();
+  g.font = 'bold 14px Consolas, monospace';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let i=0;i<N;i++) if (arc[i]) {
+    g.save();
+    g.translate((i%W+0.5)*OS,(Math.floor(i/W)+0.5)*OS);
+    if (fan[i-W]===CABLE && fan[i+W]===CABLE) g.rotate(Math.PI/2);
+    const glow=g.createRadialGradient(0,0,1,0,0,27);
+    glow.addColorStop(0,'#e5fdff'); glow.addColorStop(.3,'#669affae'); glow.addColorStop(1,'#495cff00');
+    g.fillStyle=glow; g.fillRect(-27,-27,54,54);
+    g.strokeStyle='#efffff'; g.lineWidth=2;
+    g.beginPath(); g.moveTo(-12,0);
+    for (let j=-9;j<=9;j+=3) g.lineTo(j,Math.sin(frameNo*2+j*3)*7);
+    g.lineTo(12,0); g.stroke(); g.restore();
+  }
+  for (let i=0;i<N;i++) if (fan[i]>CABLE) {
+    const d = fan[i], dir = ddir[i] || 1;
+    const x = (i%W+0.5)*OS, y = (Math.floor(i/W)+0.5)*OS;
+    const color = d===BREAKER ? (dset[i] ? '#6eecac' : '#ff7777') :
+      d===WINDING ? '#ffad65' : d===RESISTOR ? '#ffd264' : '#7de6ed';
+    g.save(); g.translate(x,y);
+    if (d===WINDING && type[i]===ID.Fe && st[i]===STATIC && view!==2) {
+      g.save();
+      if (dir<=2) g.rotate(Math.PI/2);
+      const turns=Math.min(18,Math.ceil(dset[i]/2));
+      g.lineWidth=4; g.lineCap='round';
+      for (let k=1;k<=turns;k++) {
+        const offset=(k%2 ? -1 : 1)*(10+Math.ceil(k/2)*6);
+        g.beginPath(); g.moveTo(-17,offset-2); g.lineTo(17,offset+2);
+        g.strokeStyle=k%2 ? '#f1a55e' : '#cf804a'; g.stroke();
+      }
+      g.restore();
+    }
+    if (d===BATTERY) {
+      g.fillStyle='#4f343c'; g.fillRect(-11,15,22,4);
+      g.fillStyle=charge(i)>.2 ? '#70e5b3' : '#ff786e'; g.fillRect(-11,15,22*charge(i),4);
+    }
+    g.fillStyle = '#111c28'; g.strokeStyle = sel?.cells?.[0]===i ? '#fff' : color;
+    g.lineWidth = 1.6; g.beginPath(); g.roundRect(-10,-10,20,20,4); g.fill(); g.stroke();
+    g.fillStyle = color;
+    g.fillText(d===BREAKER ? (dset[i] ? '━' : '/') : powerMark[d],0,0);
+    g.rotate([0,0,Math.PI,-Math.PI/2,Math.PI/2][dir]);
+    g.beginPath(); g.moveTo(10,-4); g.lineTo(16,0); g.lineTo(10,4); g.fill();
+    g.restore();
+  }
+  if (tool==='move' && zoom===1 && (preset==='transformer' || preset==='overload')) {
+    g.font='bold 13px Consolas, monospace';
+    const tag=(x,y,t,c='#b7cddd')=>{ g.fillStyle=c; g.fillText(t,x*OS,y*OS); };
+    if (preset==='transformer' && fan[83*W+92]===WINDING && fan[83*W+148]===WINDING) {
+      tag(58,35,'PRIMARY'); tag(182,35,'SECONDARY');
+      tag(40,82,dset[83*W+25]+' V AC');
+      tag(201,82,dset[83*W+215]+' Ω','#ffd264');
+      tag(75,83,dset[83*W+92]+' turns','#ffae6e');
+      tag(166,83,dset[83*W+148]+' turns','#ffae6e');
+      tag(120,82,'IRON CORE');
+      tag(120,90,'Fe','#8fa4b5');
+      tag(182,49,dset[42*W+182] ? 'Closed' : 'Open','#83e4c5');
+    } else if (preset==='overload') {
+      tag(62,35,'OVERLOAD'); tag(178,35,'AIR GAP');
+      for (const x of [24,140]) tag(x+13,83,dset[83*W+x]+' V');
+      for (const x of [100,216]) tag(x-12,83,dset[83*W+x]+' Ω','#ffd264');
+      const link=124*W+62;
+      tag(62,116,fan[link]===CABLE ? (dset[link] ? 'Thin cable' : 'Cable') : 'Open circuit','#ffba6d');
+      tag(178,113,arc[124*W+178] ? 'Arc' : 'One cell','#9fc7ff');
+    }
+  }
+  if (preset === 'alternator' && tool === 'move' && zoom === 1 && fan[51*W+186] === BREAKER) {
+    g.font = 'bold 13px Consolas, monospace';
+    const tag = (x,y,t,color='#a6bed0') => { g.fillStyle=color; g.fillText(t,x*OS,y*OS); };
+    tag(24,44,dset[83*W+24]+' V AC');
+    tag(46,65,dset[66*W+55]+' mF');
+    tag(84,125,'MOTOR','#ffad65'); tag(156,125,'GENERATOR','#ffad65');
+    tag(186,44,dset[51*W+186] ? 'CLOSED' : 'OPEN','#7de6ed');
+    tag(207,76,dset[83*W+216]+' Ω','#ffd264');
+    tag(120,73,'BELT');
+  }
+  g.restore();
+}
 function drawOverlay() {
   octx.clearRect(0, 0, over.width, over.height);
   if (gridOn && view === 0) drawGrid();
   drawArrows();
   drawLinks();
+  drawMagnets();
   for (const rec of jrecs) {
     const [x, y] = jointPoint(rec);
     const chosen = sel && sel.rec === rec;
@@ -582,7 +762,7 @@ function drawOverlay() {
       octx.moveTo((shape.x0 + 0.5) * OS, (shape.y0 + 0.5) * OS);
       octx.lineTo((x1 + 0.5) * OS, (y1 + 0.5) * OS);
       octx.lineCap = 'round';
-      octx.lineWidth = Math.max(1, 2 * brush - 1) * OS;
+      octx.lineWidth = (DEV_TOOLS[tool] === CABLE ? 1 : Math.max(1, 2 * brush - 1)) * OS;
       octx.strokeStyle = 'rgba(232,238,245,0.45)';
       octx.stroke();
       octx.lineCap = 'butt';
@@ -610,6 +790,7 @@ function drawOverlay() {
     octx.stroke();
     octx.setLineDash([]);
   }
+  drawPower();
   drawClipOverlay();
   drawLayerView();
   if (!down && snap && (tool === 'hinge' || tool === 'motor' || tool === 'weld' || tool === 'slider' || tool === 'spring')) {
@@ -632,11 +813,28 @@ function partMat() {
   return !m.fixed && !m.special && (s === STATIC || s === POWDER) ? curMat : ID.Fe;
 }
 
-const BRUSHED = { brush: 1, part: 1, fire: 1, heat: 1, cool: 1, fan: 1, erase: 1, contact: 1, wire: 1, plug: 1, injector: 1, valve: 1, switch: 1, heater: 1, sensor: 1, inverter: 1, pump: 1, electrode: 1, source: 1, drain: 1 };
+const BRUSHED = { core: 1, thin: 1, cable: 1, brush: 1, part: 1, fire: 1, heat: 1, cool: 1, fan: 1, erase: 1, contact: 1, wire: 1, plug: 1, injector: 1, valve: 1, switch: 1, heater: 1, sensor: 1, inverter: 1, pickup: 1, coil: 1, pump: 1, electrode: 1, source: 1, drain: 1 };
 const toolAlloy = () => curAlloy && (tool === 'brush' || tool === 'part' || tool === 'block') ? curAlloy : null;
-function dab(x, y) { paint(x, y, tool, brush - 1, toolMat(), false, toolAlloy()); }
+let erasePowerOnly = false;
+function dab(x, y) {
+  if (tool==='erase' && erasePowerOnly) {
+    if (fan[y*W+x]<CABLE) return;
+    const i=y*W+x;
+    fan[i]=0; ddir[i]=0; dset[i]=0; dcount[i]=0; lit[i]=0; excess[i]=arc[i]=0;
+    return;
+  }
+  paint(x, y, tool, DEV_TOOLS[tool] === CABLE ? 0 : brush - 1, toolMat(), false, toolAlloy()); }
 function stroke(x0, y0, x1, y1) {
   const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+  if (DEV_TOOLS[tool] === CABLE) {
+    let x = x0, y = y0;
+    dab(x,y);
+    for (let k=1;k<=n;k++) {
+      x = Math.round(x0+(x1-x0)*k/n); dab(x,y);
+      y = Math.round(y0+(y1-y0)*k/n); dab(x,y);
+    }
+    return;
+  }
   for (let k = 0; k <= n; k++) dab(Math.round(x0 + (x1 - x0) * k / n), Math.round(y0 + (y1 - y0) * k / n));
 }
 
@@ -683,6 +881,10 @@ function devName(i) {
   if (d === SENSE_P) return 'Pressure sensor ' + (dset[i] / 10).toFixed(1) + ' atm';
   if (d === SENSE_C) return 'Touch sensor';
   if (d === INVERTER) return 'Inverter facing ' + face;
+  if (d === CABLE) return (dset[i] ? 'Thin' : 'Cable')+' '+amps[i].toFixed(2)+' A · '+Math.round(AMBIENT+excess[i])+' °C';
+  if (d > CABLE) return DEV_NAME[d] + ' ' + branchText(i);
+  if (d === PICKUP) return 'Pickup ' + face + ', ' + dset[i] + ' turns, ' + emf[i].toFixed(2) + ' V';
+  if (d === COIL) return 'Field coil ' + face + ', strength ' + dset[i];
   if (d === PUMP) return 'Pump facing ' + face + ', ' + dset[i] + '/frame';
   if (d === ELECTRODE) return 'Electrode';
   if (d === SOURCE) return 'Source' + (dmat[i] ? ' of ' + MATS[dmat[i]].name.toLowerCase() : '') + ', ' + dset[i] + '%';
@@ -694,7 +896,8 @@ function deviceAt(x, y) {
     const nx = x + dx, ny = y + dy;
     if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
     const i = ny * W + nx, d = fan[i];
-    if (d < INJECTOR || d === WIRE) continue;   // (contacts, wire and plugs have nothing to set)
+    if (d < INJECTOR || d === CABLE) continue;   // (contacts, wire and plugs have nothing to set)
+    if (d > CABLE) return { dev:d, cells:[i] };
     const cells = [i], seen = new Set(cells);
     for (let h = 0; h < cells.length; h++) {
       const c = cells[h], cx = c % W, cy = (c / W) | 0;
@@ -721,41 +924,96 @@ const insDevRange = document.getElementById('insDevRange');
 const insDevNum = document.getElementById('insDevNum');
 const insSwitch = document.getElementById('insSwitch');
 const insSense = document.getElementById('insSense'), insDir = document.getElementById('insDir'), insSpring = document.getElementById('insSpring');
-const DEV_MAX = { [SOURCE]: 100, [VALVE]: 100, [INJECTOR]: 40, [HEATER]: 2550, [SENSE_T]: 2550, [SENSE_P]: 25.5, [PUMP]: 20 };
+const DEV_MAX = { [BATTERY]: 48, [AC]: 48, [BREAKER]: 1, [RESISTOR]: 255, [CAPACITOR]: 255, [INDUCTOR]: 255, [WINDING]: 50, [POWER_PUMP]: 255, [PICKUP]: 50, [COIL]: 50, [SOURCE]: 100, [VALVE]: 100, [INJECTOR]: 40, [HEATER]: 2550, [SENSE_T]: 2550, [SENSE_P]: 25.5, [PUMP]: 20 };
 // what is stored is the shown value divided by this: heaters and heat sensors in tens of degrees, pressure in tenths of an atmosphere
 const DEV_SCALE = { [HEATER]: 10, [SENSE_T]: 10, [SENSE_P]: 0.1 };
-const DEV_NAME = { [SOURCE]: 'Source', [DRAIN]: 'Drain', [VALVE]: 'Valve', [INJECTOR]: 'Injector', [HEATER]: 'Heater', [SWITCH]: 'Switch', [SENSE_T]: 'Heat sensor', [SENSE_P]: 'Pressure sensor', [SENSE_C]: 'Touch sensor', [INVERTER]: 'Inverter', [PUMP]: 'Pump', [ELECTRODE]: 'Electrode' };
-const DEV_LABEL = { [SOURCE]: 'Fills its cells, % a frame', [VALVE]: 'Opens to, %', [HEATER]: 'Holds at, °C', [INJECTOR]: 'Puffs per frame', [SENSE_T]: 'Trips at, °C', [SENSE_P]: 'Trips at, atm', [PUMP]: 'Cells per frame' };
+const DEV_NAME = { [BATTERY]: 'Battery', [AC]: 'AC supply', [BREAKER]: 'Breaker', [RESISTOR]: 'Resistor', [CAPACITOR]: 'Capacitor', [INDUCTOR]: 'Inductor', [WINDING]: 'Winding', [POWER_PUMP]: 'Drive', [PICKUP]: 'Pickup', [COIL]: 'Field coil', [SOURCE]: 'Source', [DRAIN]: 'Drain', [VALVE]: 'Valve', [INJECTOR]: 'Injector', [HEATER]: 'Heater', [SWITCH]: 'Switch', [SENSE_T]: 'Heat sensor', [SENSE_P]: 'Pressure sensor', [SENSE_C]: 'Touch sensor', [INVERTER]: 'Inverter', [PUMP]: 'Pump', [ELECTRODE]: 'Electrode' };
+const DEV_LABEL = { [BATTERY]: 'DC voltage (V)', [AC]: 'Peak voltage (V)', [RESISTOR]: 'Resistance (Ω)', [CAPACITOR]: 'Capacitance (mF)', [INDUCTOR]: 'Inductance (mH)', [WINDING]: 'Turns', [POWER_PUMP]: 'Resistance (Ω)', [PICKUP]: 'Turns per loop', [COIL]: 'Strength', [SOURCE]: 'Fills its cells, % a frame', [VALVE]: 'Opens to, %', [HEATER]: 'Holds at, °C', [INJECTOR]: 'Puffs per frame', [SENSE_T]: 'Trips at, °C', [SENSE_P]: 'Trips at, atm', [PUMP]: 'Cells per frame' };
+const POWER_HELP = {
+  [BATTERY]: '120 C capacity, 0.5 Ω internal resistance. Remove and replace a depleted battery.',
+  [AC]: 'Sine wave at 0.5 Hz with 0.5 Ω internal resistance.',
+  [BREAKER]: 'Click with Move to open or close the circuit.',
+  [WINDING]: 'Windings share flux through air or a continuous iron core. Values below are for air.',
+  [RESISTOR]: 'Lower resistance usually draws more current and increases generator braking.',
+  [CAPACITOR]: 'Stores charge. Voltage changes as current flows.',
+  [INDUCTOR]: 'Stores magnetic energy and opposes changes in current. Series resistance is 0.1 Ω.',
+  [POWER_PUMP]: 'Absorbs power and pulses adjacent control devices. Full duty at 0.25 W.'
+};
+const powerMin = d => [RESISTOR,CAPACITOR,INDUCTOR,WINDING,POWER_PUMP].includes(d) ? 1 : 0;
+function branchText(i) {
+  const v = volts[i], a = amps[i];
+  return v.toFixed(2)+' V · '+a.toFixed(3)+' A · '+(v*a).toFixed(2)+' W';
+}
+function updatePower() {
+  const panel=document.getElementById('powerMeter');
+  panel.hidden=true;
+  if (tool!=='move' || zoom!==1) return;
+  let rows;
+  if (preset==='transformer') {
+    const a=83*W+92, b=83*W+148, load=83*W+215;
+    if (fan[a]!==WINDING || fan[b]!==WINDING) return;
+    rows=[['PRIMARY',volts[a],'V'],['SECONDARY',volts[b],'V'],['LOAD CURRENT',amps[load],'A'],['LOAD POWER',amps[load]*volts[load],'W']];
+  } else if (preset==='overload') {
+    const a=83*W+24, b=83*W+140, link=124*W+62;
+    if (fan[a]!==BATTERY || fan[b]!==BATTERY) return;
+    rows=[['LEFT BATTERY',100*charge(a),'%'],['LINK TEMPERATURE',fan[link]===CABLE ? AMBIENT+excess[link] : null,'°C'],
+      ['RIGHT BATTERY',100*charge(b),'%'],['GAP CURRENT',amps[b],'A']];
+  } else if (preset==='alternator') {
+    const load=83*W+216, gen=78*W+156;
+    if (fan[load]!==RESISTOR || fan[gen]!==WINDING) return;
+    const rotor=bodies.get(bid[83*W+156]);
+    rows=[['SHAFT SPEED',rotor ? Math.abs(rotor.b.getAngularVelocity()*30/Math.PI) : null,'rpm'],
+      ['GENERATOR',volts[gen],'V'],['LOAD CURRENT',amps[load],'A'],['LOAD POWER',amps[load]*volts[load],'W']];
+  } else return;
+  panel.hidden=false;
+  rows.forEach(([key,value,unit],j)=>{
+    const cell=panel.children[j];
+    cell.firstElementChild.textContent=key;
+    cell.lastElementChild.textContent=value===null ? '—' : value.toFixed(unit==='A'?3:unit==='V'||unit==='W'?2:1)+' '+unit;
+  });
+}
 function showInspector() {
   if (!sel) { ins.hidden = true; return; }
   ins.hidden = false;
+  ins.classList.toggle('powerSelection', sel.dev >= CABLE);
+  ins.classList.toggle('leftSelection', sel.dev >= CABLE && sel.cells[0]%W > W/2);
   insDev.hidden = true; insSwitch.hidden = true; insSense.hidden = true; insDir.hidden = true; insSpring.hidden = true; insSource.hidden = true; insDrain.hidden = true;
   if (sel.dev) {
     const d = sel.dev, v = dset[sel.cells[0]];
+    insLink.hidden = true; insLayers.hidden = true;
     insKind.hidden = true; insMotor.hidden = true; insRotate.hidden = true;
+    if (d===CABLE) {
+      insTitle.textContent=v===1 ? 'Thin cable' : 'Cable';
+      insSub.textContent='Copper melts at 1085 °C. Current is the largest incoming or outgoing segment current. Paint Cable or Thin cable here to change the gauge.';
+      document.getElementById('insDelete').textContent='Cut cable';
+      return;
+    }
     insTitle.textContent = DEV_NAME[d];
-    insSense.hidden = !(d >= SENSE_T && d <= SENSE_C); insDir.hidden = !(d === INVERTER || d === PUMP);
+    insSense.hidden = !(d >= SENSE_T && d <= SENSE_C); insDir.hidden = !(d > CABLE || d === INVERTER || d === PUMP || d === PICKUP || d === COIL);
     insSense.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.sense === d ? 'true' : 'false'));
     insDir.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.face === (ddir[sel.cells[0]] || 1) ? 'true' : 'false'));
-    insSub.textContent = (d === VALVE ? 'Solid while unpowered. Opens this far while its circuit is live.'
+    insSub.textContent = (d > CABLE ? POWER_HELP[d] : d === VALVE ? 'Solid while unpowered. Opens this far while its circuit is live.'
       : d === HEATER ? 'Holds whatever it is in at this temperature while its circuit is live, heating or cooling it.'
       : d === SENSE_T ? 'Powers its circuit while it is at least this hot.'
       : d === SENSE_P ? 'Powers its circuit while the gas on it is at least at this pressure.'
       : d === SENSE_C ? 'Powers its circuit while anything but air is on it: a part, a powder, a liquid or a gas.'
       : d === INVERTER ? 'Powers the wire in front of it whenever the wire behind it is not powered.'
+      : d === PICKUP ? 'Changing magnetic flux induces voltage. Either polarity powers the circuit at 0.5 V. Each pickup has an internal load.'
+      : d === COIL ? 'While powered, the coil creates a magnetic field. Reverse its direction to swap poles.'
       : d === PUMP ? 'Pushes liquid the way it faces while its circuit is live. Nothing flows back through it.'
       : d === ELECTRODE ? 'Splits a liquid compound touching it into its elements while its circuit is live.'
       : d === SOURCE ? 'Keeps making a material in its empty cells. Wired into a circuit, it runs only while the circuit is live.'
       : d === DRAIN ? 'Takes away what reaches it. Wired into a circuit, it runs only while the circuit is live.'
       : d === INJECTOR ? 'Sprays this many puffs a frame while its circuit is live, from whatever its line touches in the tank.'
       : 'While on, everything wired to it is live.') + ' ' + sel.cells.length + (sel.cells.length === 1 ? ' cell' : ' cells') + '.';
+    if (d > CABLE) insSub.textContent = POWER_HELP[d] + (d===WINDING ? ' '+(1+v/10).toFixed(1)+' Ω, '+(10+v*v)+' mH.' : '');
     if (d === DRAIN) {
       insDrain.hidden = false;
       insDrain.querySelectorAll('[data-drain]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.drain === v ? 'true' : 'false'));
       showDrainCount();
     } else if (d === SENSE_C || d === INVERTER || d === ELECTRODE) {
       // nothing to set but the kind and the way it faces
-    } else if (d === SWITCH) {
+    } else if (d === SWITCH || d === BREAKER) {
       insSwitch.hidden = false;
       insSwitch.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', (+b.dataset.on === (v ? 1 : 0)) ? 'true' : 'false'));
     } else {
@@ -763,6 +1021,7 @@ function showInspector() {
       if (d === SOURCE) showSourceWhat();
       insDevLabel.textContent = DEV_LABEL[d];
       const sc = DEV_SCALE[d] || 1;
+      insDevRange.min = powerMin(d);
       insDevRange.max = DEV_MAX[d];
       insDevRange.step = sc;
       insDevRange.value = v * sc;
@@ -901,7 +1160,7 @@ document.getElementById('insClose').addEventListener('click', () => select(null)
 function setDevice(v) {
   if (!sel || !sel.dev) return;
   const max = sel.dev === SWITCH ? 1 : DEV_MAX[sel.dev], sc = DEV_SCALE[sel.dev] || 1;
-  v = Math.round(Math.max(0, Math.min(max, v)) / sc);
+  v = Math.round(Math.max(powerMin(sel.dev), Math.min(max, v)) / sc);
   for (const c of sel.cells) dset[c] = v;
   showInspector();
 }
@@ -985,7 +1244,7 @@ insDir.querySelectorAll('button').forEach(b => b.addEventListener('click', () =>
 }));
 function deleteSelection() {
   if (!sel) return;
-  if (sel.dev) { for (const c of sel.cells) { fan[c] = 0; dset[c] = 0; gate[c] = 1; } setHint('Removed.'); select(null); return; }
+  if (sel.dev) { for (const c of sel.cells) { fan[c] = 0; dset[c] = 0; gate[c] = 1; excess[c]=arc[c]=dcount[c]=0; } setHint('Removed.'); select(null); return; }
   if (sel.link) { removeLink(sel.link); setHint('Link removed.'); select(null); return; }
   if (sel.group) { for (const rb of sel.group) removeBody(rb.id); setHint('Parts deleted.'); select(null); return; }
   if (sel.rb) removeBody(sel.rb.id); else removeJoint(sel.rec);
@@ -1429,6 +1688,29 @@ canvas.addEventListener('pointerdown', ev => {
   const x = Math.floor(fx), y = Math.floor(fy);
   if (pasting) { placePaste(fx, fy, ev.shiftKey); return; }
   down = true; lastX = x; lastY = y; dragX = x; dragY = y; hoverX = x; hoverY = y;
+  erasePowerOnly = tool==='erase' && fan[y*W+x]>=CABLE;
+  if (DEV_TOOLS[tool] > CABLE) {
+    down = false;
+    const i = y*W+x;
+    let dir = fanDir;
+    if (fan[i] === CABLE && !ev.shiftKey) {
+      const vertical = fan[i-W] === CABLE && fan[i+W] === CABLE;
+      const horizontal = fan[i-1] === CABLE && fan[i+1] === CABLE;
+      if (vertical && !horizontal && dir <= 2) dir = 4;
+      if (horizontal && !vertical && dir > 2) dir = 1;
+    }
+    paint(x,y,tool,0);
+    ddir[i] = dir;
+    return;
+  }
+  if (tool === 'magnet') {
+    down = false;
+    const rb = bodiesAt(x,y,0)[0];
+    if (!rb) { setHint('Click a rigid part. Use Block to make one.'); return; }
+    rb.magnet = rb.magnet === 1 ? -1 : rb.magnet === -1 ? 0 : 1;
+    setHint(rb.magnet ? 'Red is north, blue is south. Click again to ' + (rb.magnet > 0 ? 'reverse the poles.' : 'remove the magnet.') : 'Magnet removed.');
+    return;
+  }
   if (tool === 'select') { selBox = { x0: snapCell(x), y0: snapCell(y), x1: snapCell(x), y1: snapCell(y) }; drag = { mode: 'select' }; return; }
   if (tool === 'block') { dragX = lastX = snapCell(x); dragY = lastY = snapCell(y); }
   if (tool === 'hinge' || tool === 'motor' || tool === 'weld') {
@@ -1449,10 +1731,22 @@ canvas.addEventListener('pointerdown', ev => {
     if (!near.length) { setHint('Press on a part, then drag the way it should slide.'); down = false; return; }
     drag = { mode: 'slider', A: near[0], x: s.x, y: s.y, cx: fx, cy: fy };
   } else if (tool === 'move') {
+    const power = powerAt(x,y);
+    if (power<0 && fan[y*W+x]===CABLE && st[y*W+x]!==PART && !jointNear(fx,fy,1.6)) {
+      down=false;
+      select({dev:CABLE,cells:[y*W+x]});
+      return;
+    }
+    if (power >= 0) {
+      down = false;
+      select({dev:fan[power], cells:[power]});
+      if (fan[power] === BREAKER) setDevice(dset[power] ? 0 : 1);
+      return;
+    }
     const jn = jointNear(fx, fy, 1.6);
     // a device wins over a part that is merely next to it (the engine's injector sits beside its piston)
     const rb0 = bodiesAt(x, y, 0)[0];
-    const devHere = !jn && !rb0 ? deviceAt(x, y) : null;
+    const devHere = !jn && (!rb0 || fan[y * W + x] === PICKUP || fan[y * W + x] === COIL) ? deviceAt(x, y) : null;
     const rb = devHere ? null : rb0 || bodiesAt(x, y, 1)[0];
     const ln = jn ? null : linkNear(fx, fy, 1.6);
     if (ln) { select({ link: ln }); down = false; return; }
@@ -1521,16 +1815,21 @@ function shapeCells() {
     for (let y = Math.min(shape.y0, y1); y <= Math.max(shape.y0, y1); y++)
       for (let x = Math.min(shape.x0, x1); x <= Math.max(shape.x0, x1); x++) add(x, y);
   } else {
-    const r = brush - 1;
+    const r = DEV_TOOLS[tool] === CABLE ? 0 : brush - 1;
     for (const [cx, cy] of lineCells(shape.x0, shape.y0, x1, y1))
       for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + 0.5) add(cx + dx, cy + dy);
   }
   return out;
 }
 // (device tools get no value: a new valve, heater or source starts at its usual setting, not at a material's number)
-const toolMat = () => tool === 'part' ? partMat() : tool === 'fan' ? fanDir : DEV_TOOLS[tool] ? undefined : curMat;
+const toolMat = () => tool === 'core' ? ID.Fe : tool === 'part' ? partMat() : tool === 'fan' ? fanDir : DEV_TOOLS[tool] ? undefined : curMat;
 function paintCells(cells) { const m = toolMat(), a = toolAlloy(); for (const i of cells) paint(i % W, (i / W) | 0, tool, 0, m, true, a); }
-function applyShape() { paintCells(shapeCells()); }
+function applyShape() {
+  if (DEV_TOOLS[tool]===CABLE && shape.kind==='line') {
+    const [x,y] = shapeEnd();
+    stroke(shape.x0,shape.y0,x,y);
+  } else paintCells(shapeCells());
+}
 function floodFill(x, y) {
   const cells = floodRegion(x, y);
   if (!cells.length) { setHint('Fill works on empty space or loose material, not on a part.'); return; }
@@ -1634,10 +1933,11 @@ function setFanDir(d) {
   fanDir = d; G.paintDir = d;
   document.querySelectorAll('[data-dir]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.dir === d ? 'true' : 'false'));
 }
-document.querySelectorAll('[data-dir]').forEach(b => b.addEventListener('click', () => { setFanDir(+b.dataset.dir); if (tool !== 'inverter' && tool !== 'pump') setTool('fan'); }));
+document.querySelectorAll('[data-dir]').forEach(b => b.addEventListener('click', () => { setFanDir(+b.dataset.dir); if (tool !== 'inverter' && tool !== 'pump' && tool !== 'coil' && tool !== 'pickup' && !(DEV_TOOLS[tool] > CABLE)) setTool('fan'); }));
 document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => {
   view = +b.dataset.view;
   document.querySelectorAll('[data-view]').forEach(o => o.setAttribute('aria-pressed', o === b ? 'true' : 'false'));
+  if (view === 5) setHint('Arrows show field direction. Brighter arrows mean a stronger field. Red marks north and blue marks south.');
   if (view === 4) setHint('Blue: fresh air · amber: burnt gas (or no air at all) · green: fuel not yet burned.');
 }));
 
@@ -1676,6 +1976,22 @@ function rewind() {
 }
 rewindBtn.addEventListener('click', rewind);
 
+const meter = document.getElementById('stationMeter');
+function updateStation() {
+  const pickup = 110 * W + 156, pump = 132 * W + 220;
+  meter.hidden = zoom !== 1 || preset !== 'station' || fan[pickup] !== WINDING || fan[pump] !== PUMP || tool !== 'move';
+  if (meter.hidden) return;
+  let water = 0;
+  for (let y = 30; y < 59; y++) for (let x = 167; x < 218; x++) {
+    const i = y * W + x;
+    if (type[i] === ID.water && st[i] === LIQUID) water++;
+  }
+  document.getElementById('voltage').textContent = emf[pickup].toFixed(2) + ' V';
+  const state = document.getElementById('pumpState');
+  state.textContent = lit[pump] === 5 ? 'Powered' : 'Idle';
+  state.classList.toggle('live', lit[pump] === 5);
+  document.getElementById('tankWater').textContent = water + ' cells';
+}
 const presetEl = document.getElementById('preset');
 function load(name) {
   if (undoReady) pushUndo();
@@ -1686,7 +2002,7 @@ function load(name) {
   saved = null;
   rewindBtn.disabled = true;
   setPlaying(false);
-  setTool(name === 'blank' ? 'brush' : name === 'reactor' || name === 'diesel' || name === 'hydraulic' || name === 'wind' || name === 'engine' || name === 'chem' || name === 'refinery' || name === 'components' ? 'move' : 'fire');
+  setTool(name === 'blank' ? 'brush' : name === 'reactor' || name === 'diesel' || name === 'hydraulic' || name === 'wind' || name === 'transformer' || name === 'overload' || name === 'alternator' || name === 'station' || name === 'engine' || name === 'chem' || name === 'refinery' || name === 'components' ? 'move' : 'fire');
   setHint(HINTS[name]);
 }
 presetEl.addEventListener('change', () => load(presetEl.value));
@@ -1704,7 +2020,7 @@ window.addEventListener('keydown', ev => {
   const k = ev.key.toLowerCase();
   if (KEYS[k]) setTool(KEYS[k]);
   else if (MAT_KEYS[k]) { setMat(ID[MAT_KEYS[k]]); setTool('brush'); }
-  else if (tool === 'fan' && k.startsWith('arrow')) { ev.preventDefault(); setFanDir({ arrowright: 1, arrowleft: 2, arrowup: 3, arrowdown: 4 }[k]); }
+  else if ((DEV_TOOLS[tool] > CABLE || ['fan','coil','pickup','pump','inverter'].includes(tool)) && k.startsWith('arrow')) { ev.preventDefault(); setFanDir({ arrowright: 1, arrowleft: 2, arrowup: 3, arrowdown: 4 }[k]); }
   else if (k === 't') { ev.preventDefault(); openPalette(palette.hidden); }
   else if (k === ' ') { ev.preventDefault(); setPlaying(!playing); }
   else if (k === '.') stepOnce();
@@ -1752,12 +2068,14 @@ function frame() {
     showMade();
   }
   if (frameNo % 60 === 0) scanAlloys();
+  if (frameNo % 3 === 0) { updateStation(); updatePower(); }
   if (++frameNo % 6 === 0) {
     if (hoverX >= 0) {
       const i = hoverY * W + hoverX;
       const p = SOL[st[i]] ? '' : ' · ' + (P[i] + LP[i]).toFixed(2) + ' atm';
+      const nearby = powerAt(hoverX,hoverY);
       const fd = fan[i];
-      const over = fd >= CONTACT ? devName(i) + (lit[i] >= 4 ? ' (live)' : '') + ' \u00b7 ' : fd && !SOL[st[i]] ? 'Fan \u00b7 ' : '';
+      const over = nearby>=0 ? devName(nearby)+' · ' : fd >= CONTACT ? devName(i) + (lit[i] >= 4 ? ' (live)' : '') + ' \u00b7 ' : fd && !SOL[st[i]] ? 'Fan \u00b7 ' : '';
       const burnt = st[i] === NONE && ox[i] < 0.95 ? ' (' + Math.round(100 - ox[i] * 100) + '% burnt)' : '';
       const so = solute(i);
       let what = label(type[i], st[i]);
@@ -1771,7 +2089,7 @@ function frame() {
   requestAnimationFrame(frame);
 }
 setMat(ID.sand);
-load('engine');
+load('transformer');
 showMade();   // compounds discovered on earlier visits
 try { learnAlloys(JSON.parse(localStorage.getItem(ALLOYS_KEY) || '[]'), true); } catch (e) {}
 requestAnimationFrame(frame);
@@ -1958,7 +2276,7 @@ window.addEventListener('keydown', ev => {
 let selBox = null, clipboard = null, pasting = null;
 const STAMPS_KEY = 'powder-works-stamps';
 const DEV_RGB = { [SOURCE]: [79, 208, 138], [DRAIN]: [107, 79, 196], [CONTACT]: [214, 176, 64], [WIRE]: [176, 102, 58], [PLUG]: [225, 232, 240], [INJECTOR]: [168, 116, 222], [VALVE]: [92, 200, 120], [SWITCH]: [120, 230, 90],
-  [HEATER]: [214, 92, 56], [SENSE_T]: [79, 209, 197], [SENSE_P]: [79, 209, 197], [SENSE_C]: [79, 209, 197], [INVERTER]: [199, 125, 255], [PUMP]: [58, 123, 213], [ELECTRODE]: [201, 209, 217] };
+  [HEATER]: [214, 92, 56], [SENSE_T]: [79, 209, 197], [SENSE_P]: [79, 209, 197], [SENSE_C]: [79, 209, 197], [INVERTER]: [199, 125, 255], [COIL]: [80, 219, 221], [PICKUP]: [255, 145, 77], [PUMP]: [58, 123, 213], [ELECTRODE]: [201, 209, 217] };
 const boxOf = b => ({ x0: Math.min(b.x0, b.x1), y0: Math.min(b.y0, b.y1), x1: Math.max(b.x0, b.x1), y1: Math.max(b.y0, b.y1) });
 
 // A clip drawn into a small canvas, one pixel a cell; ox, oy: where the clip's corner is in it

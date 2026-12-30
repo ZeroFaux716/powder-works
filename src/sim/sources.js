@@ -5,7 +5,7 @@
 import { AMBIENT, GAS, H, N, NONE, P0, PART, POWDER, LIQUID, SOL, STATIC, W } from './constants.js';
 import { MATS } from './materials.js';
 import { FIRE, stateAt } from './tables.js';
-import { CONTACT, DRAIN, DRAIN_ALL, DRAIN_GAS, DRAIN_LIQUID, DRAIN_POWDER, G, Pref, SOURCE, aux, bid, bodies, clearCell, dcount, dmat, dset, dtemp, eseen, fan, lat, life, st, sx, taken, type } from './grid.js';
+import { CABLE, CONTACT, DRAIN, DRAIN_ALL, DRAIN_GAS, DRAIN_LIQUID, DRAIN_POWDER, G, Pref, SOURCE, aux, bid, bodies, clearCell, dcount, dmat, dset, dtemp, eseen, fan, lat, life, st, sx, taken, type } from './grid.js';
 import { P, temp } from './flow.js';
 import { egen } from './electrics.js';
 import { removeBody } from './parts.js';
@@ -41,7 +41,7 @@ export function runSources() {
         const q = c + NB8[k];
         if (q < 0 || q >= N || Math.abs((q % W) - x) > 1) continue;
         if (fan[q] === f) { if (seen[q] !== sgen) { seen[q] = sgen; group[n++] = q; } }
-        else if (fan[q] >= CONTACT) wired = true;
+        else if (fan[q] >= CONTACT && fan[q] < CABLE) wired = true;
       }
     }
     if (wired && !live) continue;

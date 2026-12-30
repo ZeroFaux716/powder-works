@@ -3,8 +3,10 @@ import * as planck from 'planck';
 import { AMBIENT, DRAFT, GAS, H, LIQUID, NONE, P0, PART, POWDER, STATIC, W } from './constants.js';
 import { MATS } from './materials.js';
 import { CHEMV, CPDI, IGN, MELT, PARTRX, RAD, RX } from './tables.js';
-import { G, LP, Pref, aux, passPairs, sol, sx, sh, taken, bid, bodies, clearCell, dcount, ddir, dmat, dset, dtemp, fan, gate, lat, life, lit, ox, st, stamp, type, world } from './grid.js';
+import { excess, arc, G, LP, Pref, aux, passPairs, sol, sx, sh, taken, bid, bodies, clearCell, dcount, ddir, dmat, dset, dtemp, fan, gate, lat, life, lit, ox, st, stamp, type, world } from './grid.js';
 import { burn, chemCompound, chemReact, cpdReact, detach, need, phase, react, smolder, wetReact } from './reactions.js';
+import { resetPower } from './power.js';
+import { emf } from './magnetism.js';
 import { electric } from './electrics.js';
 import { nDX, nDY, nFast, nLife, nX, nY, radiate, resetFlux, stepNeutrons } from './neutrons.js';
 import { devicesChanged, runSources } from './sources.js';
@@ -20,12 +22,12 @@ export let tick = 0, cur = 1;
 // ---------- snapshots for Play and Rewind ----------
 export function snapshot() {
   return {
-    fan: fan.slice(), dset: dset.slice(), dmat: dmat.slice(), dtemp: dtemp.slice(), dcount: dcount.slice(), gate: gate.slice(), ddir: ddir.slice(), fx: FX.slice(), fy: FY.slice(), type: type.slice(), st: st.slice(), temp: temp.slice(), life: life.slice(), aux: aux.slice(), lat: lat.slice(), need: need.slice(), sol: sol.slice(), sx: sx.slice(), sh: sh.slice(), taken: taken.slice(), ox: ox.slice(), P: P.slice(), bid: bid.slice(), nextId: G.nextId,
+    excess: excess.slice(), arc: arc.slice(), fan: fan.slice(), dset: dset.slice(), dmat: dmat.slice(), dtemp: dtemp.slice(), dcount: dcount.slice(), gate: gate.slice(), ddir: ddir.slice(), fx: FX.slice(), fy: FY.slice(), type: type.slice(), st: st.slice(), temp: temp.slice(), life: life.slice(), aux: aux.slice(), lat: lat.slice(), need: need.slice(), sol: sol.slice(), sx: sx.slice(), sh: sh.slice(), taken: taken.slice(), ox: ox.slice(), P: P.slice(), bid: bid.slice(), nextId: G.nextId,
     neutrons: { w: G.nW, n: G.nCount, x: nX.slice(0, G.nCount), y: nY.slice(0, G.nCount), dx: nDX.slice(0, G.nCount), dy: nDY.slice(0, G.nCount), fast: nFast.slice(0, G.nCount), life: nLife.slice(0, G.nCount) },
     bodies: Array.from(bodies.values(), rb => {
       const p = rb.b.getPosition(), v = rb.b.getLinearVelocity();
       return {
-        id: rb.id, occ: rb.occ.slice(), temps: rb.temps.slice(), lats: rb.lats.slice(), w: rb.w, h: rb.h, ox: rb.ox, oy: rb.oy, R: rb.R, mat: rb.mat, sol: rb.sol, sx: rb.sx, layers: rb.layers,
+        id: rb.id, magnet: rb.magnet || 0, occ: rb.occ.slice(), temps: rb.temps.slice(), lats: rb.lats.slice(), w: rb.w, h: rb.h, ox: rb.ox, oy: rb.oy, R: rb.R, mat: rb.mat, sol: rb.sol, sx: rb.sx, layers: rb.layers,
         foot: rb.foot.slice(), footK: rb.footK.slice(), x: p.x, y: p.y, a: rb.b.getAngle(), vx: v.x, vy: v.y, av: rb.b.getAngularVelocity()
       };
     }),
@@ -44,6 +46,8 @@ export function restore(snap) {
   type.set(snap.type); st.set(snap.st); temp.set(snap.temp); life.set(snap.life); aux.set(snap.aux); lat.set(snap.lat); need.set(snap.need);
   // (saves from before 0.9 have no compositions)
   if (snap.sx) { sol.set(snap.sol); sx.set(snap.sx); sh.set(snap.sh); taken.set(snap.taken); } else { sx.fill(0); taken.fill(0); } ox.set(snap.ox); P.set(snap.P); Pref.set(snap.P); bid.set(snap.bid);
+  if (snap.excess) excess.set(snap.excess);
+  if (snap.arc) arc.set(snap.arc);
   fan.set(snap.fan); dset.set(snap.dset); devicesChanged();
   if (snap.dmat) { dmat.set(snap.dmat); dtemp.set(snap.dtemp); dcount.set(snap.dcount); } else { dmat.fill(0); dtemp.fill(0); dcount.fill(0); } gate.set(snap.gate); ddir.set(snap.ddir); FX.set(snap.fx); FY.set(snap.fy);
   G.nextId = snap.nextId;
@@ -54,7 +58,7 @@ export function restore(snap) {
     rb.b.setLinearVelocity(planck.Vec2(d.vx, d.vy));
     rb.b.setAngularVelocity(d.av);
     rb.foot = d.foot.slice(); rb.footK = d.footK.slice();
-    rb.sol = d.sol || 0; rb.sx = d.sx || 0; rb.layers = d.layers || 1;
+    rb.magnet = d.magnet || 0; rb.sol = d.sol || 0; rb.sx = d.sx || 0; rb.layers = d.layers || 1;
   }
   const made = [];
   for (const jd of snap.joints) {
@@ -143,7 +147,7 @@ export function clearAll() {
   sx.fill(0); taken.fill(0);
   wakeAll();
   G.nCount = 0; resetFlux();
-  LP.fill(0); G.lpCells = []; lit.fill(0);
+  excess.fill(0); arc.fill(0); resetPower(); emf.fill(0); LP.fill(0); G.lpCells = []; lit.fill(0);
   fan.fill(0); dset.fill(0); dmat.fill(0); dtemp.fill(0); dcount.fill(0); devicesChanged(); gate.fill(1); ddir.fill(0); FX.fill(0); FY.fill(0);
   type.fill(0); st.fill(0); temp.fill(AMBIENT); life.fill(0); aux.fill(0); lat.fill(0); need.fill(0); ox.fill(1); P.fill(P0); Pref.fill(P0); bid.fill(0); stamp.fill(0);
   G.groundDirty = true;

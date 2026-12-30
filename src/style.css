@@ -68,7 +68,7 @@ main {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  width: 132px;
+  width: 154px;
   flex: none;
   overflow-y: auto;
 }
@@ -313,3 +313,25 @@ footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #insLayers .seg.layers button[data-layer="3"][aria-pressed="true"] { background: #e5c07b; }
 #insLayers .seg.layers button[data-layer="4"][aria-pressed="true"] { background: #c678dd; }
 #insLayers .seg.layers button[aria-pressed="mixed"] { background: rgba(255,255,255,0.15); }
+
+#stationMeter {
+  position: absolute; left: 5%; top: 8%; width: min(34%, 235px);
+  pointer-events: none; color: #b6c4d3; font: 500 clamp(10px, 1.25vw, 15px)/1.75 'IBM Plex Mono', monospace;
+  border-left: 3px solid #ff914d; padding-left: 1em;
+}
+#stationMeter strong { color: #ffad73; letter-spacing: .12em; }
+#stationMeter output { float: right; color: #ecf3fc; }
+#stationMeter .live { color: #73e5b3; }
+
+.railTitle { color: #8ba3b9; letter-spacing: .14em; font-weight: bold; font-size: 11px; padding: 6px 2px 2px; }
+.powerIcon { color:#7de6ed; font-weight: bold; text-align:center; width:13px; }
+#powerMeter:not([hidden]) {
+  display:flex; position:absolute; top:7%; left:7%; right:7%;
+  justify-content:space-around; pointer-events:none; border-bottom:1px solid #33404e;
+  padding-bottom:1.2%; background:#0b0f14d9;
+}
+#powerMeter span { color:#97aec0; font-size:clamp(9px, .92vw, 13px); letter-spacing:.08em; }
+#powerMeter output { display:block; color:#7de6ed; font:500 clamp(13px,1.7vw,25px)/1.7 var(--font-body); }
+#powerMeter div:last-child output { color:#ffd264; }
+#inspector.powerSelection { top: 21%; max-height: 76%; overflow-y: auto; width: min(248px, 50%); }
+#inspector.leftSelection { left: 10px; right:auto; }

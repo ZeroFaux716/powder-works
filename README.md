@@ -30,6 +30,53 @@ hinges, motors, sliders and springs.
 
 Play it at **https://zerofaux716.github.io/powder-works/** (rebuilt automatically from `main` whenever the checks pass).
 
+## Transformers and overloads
+
+The first scene is **Transformer**. Press Play and click either orange W with Move to change turns. Open the green secondary breaker to compare the primary current under load and at idle. The displays are instantaneous signed readings. Click a reading to see its waveform.
+
+### Build your own transformer
+
+1. On an empty bench, draw two separate Cable rectangles. Give them a gap of at least 16 cells to isolate the effect of the core.
+2. Paint **Iron core** across the two nearest sides. The iron must touch edge to edge and run under the center of both winding symbols. It can be a bar or a ring.
+3. Insert an **AC supply** and a **Winding** in the first loop. Set the winding to 10 turns. Insert a second **Winding** and a **Resistor** in the other loop. Start with 20 turns and 50 Ω. Place both windings over the iron. The cables stay electrically isolated.
+4. Run the scene. Change the second winding to 5 turns to step down. For an air-core transformer, move the loops close together and orient their winding axes parallel. Changing current induces a voltage. A steady DC primary only induces a transient when its current changes.
+
+### Try an overload
+
+Select **Overload & arc**. The 12 V circuit on the left has one thin copper cell over a tray. Click it with Move to graph the temperature, or switch to Heat. At 1085 °C the hottest link opens and releases molten copper where there is space. Rewind and paint **Cable** across the thin spot to compare. Both gauges can melt. The right circuit arcs across a single air cell. Open the right breaker to cut the return path.
+
+- A battery delivers 120 coulombs at its selected voltage and opens when spent. Voltage stays constant until cutoff. Batteries are single-use. Remove and replace one to start fresh.
+- Regular and thin cables model 1 and 5 mΩ per full segment respectively. A link between two cable cells uses half of each cell's resistance. For a junction the meter shows the largest adjacent segment current. Heating sums each contribution using current squared times resistance.
+- Cables, resistors, windings and internal resistances warm up and exchange heat with the material in their cell. Cooling is faster in liquid. The cable overlay can melt. The older logic Wire remains a signal path.
+- One-cell gaps and open breakers can strike an arc at 32 simulated volts with a return path. An existing discharge has a lower holding threshold of 8 volts. A conducting arc has 5 Ω resistance and sparks the surrounding material. These are gameplay settings, not electrical design limits.
+
+## Build a motor and generator
+
+Press Play in **Motor & generator**. The left rotor starts from rest. The capacitor shifts the current in one winding so the two perpendicular windings create a rotating field. The belt drives the right rotor. Its winding sends alternating current through a resistor.
+
+With **Move**, click the green breaker to cut or reconnect the load. Click **R** on the right to change resistance. Click a reading in the inspector to plot it over ten seconds. The meters show instantaneous quantities, so the voltage and current reverse and power fluctuates. A synchronous motor can settle back to the same average speed under load. Watch its current and shaft power as well as speed.
+
+### From an empty bench
+
+1. Make a roughly 14 by 14 cell iron Block. Use Hinge at the center to pin it to the background. Click with Magnet to magnetize, again to reverse, and once more to remove magnetization.
+2. Draw a rectangle with four Cable strokes. Run its right edge vertically through the center of the rotor. Insert a Winding on that edge about five cells above the axle and an AC supply on the opposite edge. Both arrows should point down. Use Move to change direction. Keep the defaults of 12 V peak and 10 turns.
+3. Draw another Cable from the top of the rectangle down to axle height, then across to the right edge. Insert a 50 mF Capacitor on this new vertical segment and a second Winding on its horizontal segment about six cells left of the axle, pointing right. Press Play. If it rocks, check that the two windings are in separate parallel paths, that only the horizontal winding has a series capacitor, and that the hinge is centered.
+4. For the generator, make a second magnetized rotor and connect their hinges with Belt. Draw a separate cable loop with a Winding near the second axle, a Breaker and a Resistor. No battery is needed in this loop. Lower the resistance and check the load current. Magnetic field shows contributions from the rotors and coils.
+5. In **Engine pump station**, combustion drives a magnetic flywheel. Its winding feeds a resistive Drive. The drive sends control pulses to the pump in proportion to absorbed electrical power, reaching full duty at 0.25 simulated watts.
+
+### Wiring and measurements
+
+- Cable cells join along edges. Crossings connect. Insert devices into straight runs with at least one cable cell on each side. The square symbol covers a single cell. Keep components several cells apart for easy selection. Shift-drag for a straight cable. Click a component with Move to edit it. Erase starting on a cable to strip electrical cells without deleting the rotor.
+- A Battery supplies DC. AC supply gives a 0.5 Hz sine wave. Both have 0.5 Ω internal resistance. The arrow points toward the positive source terminal on a positive cycle. Positive current flows along the arrow, and voltage is the drop along it. Positive power means absorption. Negative power means delivery.
+- Use Winding for both motors and generators. A winding with n turns has 1 + n/10 Ω resistance and 10 + n² mH air inductance. The inspector shows induced voltage and mechanical conversion power. An isolated winding can show voltage with zero current. A connected load changes current, force and braking torque.
+- Cable is for electrical power. Wire, Switch, Field coil and Pickup retain the older control behavior for existing scenes. Drive connects the two systems. It models a fixed resistance and a control output. Pump pressure and downstream device demand do not feed back into that resistance.
+
+### Model and limits
+
+The solver routes loop currents through a spanning forest and balances voltage drops every 1/60 s. It includes resistive cable paths, nearby parallel coils and a shared flux term for each connected region of static iron. It uses backward Euler for capacitors and inductors. Capacitor voltage, inductor and winding current, drive duty accumulator and AC phase travel with saves and stamps. Magnet motion and winding force share the same flux gradient. This is a scaled sandbox model with fixed windings, softened magnetic dipoles and lumped components. Electrical power uses the unscaled physics engine units. The mechanical inspector separately scales forces and energies by 787 for its plate thickness convention. Fast transients are damped. Core flux uses a linear approximation. The model omits saturation, hysteresis, detailed battery chemistry and multi-cell plasma dynamics. Thermal masses and cooling rates are scaled for play. Charge and cable temperature persist in saves and stamps.
+
+Run the tests with **npm test** after installing dependencies. To play offline, build a single **Powder Works.html** that opens from disk with **node tools/portable.mjs**.
+
 ## Layout
 
 - `index.html`: the page's markup

@@ -6,7 +6,7 @@
 // Parts keep their own grid of cells (occ) and their pose (X, Y, angle a), as the physics engine has them.
 import * as planck from 'planck';
 import { AMBIENT, GAS, H, LIQUID, NONE, P0, PART, POWDER, S, SOL, W } from './constants.js';
-import { G, aux, bid, bodies, clearCell, dcount, ddir, dmat, dset, dtemp, fan, gate, lat, life, ox, passPairs, sh, sol, st, sx, type } from './grid.js';
+import { excess, arc, CABLE, G, aux, bid, bodies, clearCell, dcount, ddir, dmat, dset, dtemp, fan, gate, lat, life, ox, passPairs, sh, sol, st, sx, type } from './grid.js';
 import { P, temp } from './flow.js';
 import { letPass, partCovers, placeBody, removeBody, spawn } from './parts.js';
 import { buildJoint, jrecs, links, makeLink, springEnds } from './joints.js';
@@ -33,7 +33,7 @@ export function copyRegion(x0, y0, x1, y1, ids) {
       const so = solute(i);
       clip.cells.push([x - x0, y - y0, type[i], s, r4(temp[i]), life[i], aux[i], r4(lat[i]), so ? sol[i] : 0, so ? r4(sx[i]) : 0, s === GAS ? r4(P[i]) : P0, s === GAS ? r4(ox[i]) : 1]);
     }
-    if (fan[i]) clip.devs.push([x - x0, y - y0, fan[i], dset[i], ddir[i], r4(gate[i]), dmat[i], dtemp[i]]);
+    if (fan[i]) clip.devs.push([x - x0, y - y0, fan[i], dset[i], ddir[i], r4(gate[i]), dmat[i], dtemp[i], fan[i] > CABLE ? dcount[i] : 0, excess[i], arc[i]]);
   }
   // parts hidden under other parts have no cells of their own on the grid there: find them by shape
   for (const rb of bodies.values()) {
@@ -51,7 +51,7 @@ export function copyRegion(x0, y0, x1, y1, ids) {
     const p = rb.b.getPosition();
     index.set(id, clip.parts.length);
     clip.parts.push({ X: r4(p.x / S - x0), Y: r4(p.y / S - y0), a: r4(rb.b.getAngle()), w: rb.w, h: rb.h, ox: rb.ox, oy: rb.oy, R: rb.R, mat: rb.mat, sol: rb.sol || 0, sx: rb.sx || 0, layers: rb.layers || 1,
-      occ: Array.from(rb.occ), temps, lats });
+      magnet: rb.magnet || 0, occ: Array.from(rb.occ), temps, lats });
   }
   const jindex = new Map();
   for (const rec of jrecs) {
@@ -84,7 +84,7 @@ export function cutRegion(x0, y0, x1, y1) {
   for (const id of ids) removeBody(id);
   for (let y = y0; y < y0 + clip.h; y++) for (let x = x0; x < x0 + clip.w; x++) {
     const i = y * W + x;
-    fan[i] = 0; dset[i] = 0; gate[i] = 1; ddir[i] = 0; dmat[i] = 0; dtemp[i] = 0; dcount[i] = 0;
+    fan[i] = 0; dset[i] = 0; gate[i] = 1; ddir[i] = 0; dmat[i] = 0; dtemp[i] = 0; dcount[i] = 0; excess[i] = arc[i] = 0;
     const s = st[i];
     if (s === NONE || s === PART) continue;
     if (SOL[s]) { P[i] = P0; temp[i] = AMBIENT; G.groundDirty = true; }
@@ -125,6 +125,7 @@ export function mirrorClip(clip) {
   for (const d of clip.devs) d[0] = w - 1 - d[0];
   redirect(clip, MIRROR);
   for (const p of clip.parts) {
+    if (p.magnet) p.magnet *= -1;
     p.X = r4(w - p.X); p.a = r4(-p.a);
     const flip = arr => { const out = arr.slice(); for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) out[y * p.w + (p.w - 1 - x)] = arr[y * p.w + x]; return out; };
     p.occ = flip(p.occ); p.temps = flip(p.temps); p.lats = flip(p.lats);
@@ -163,13 +164,13 @@ export function pasteClip(clip, x0, y0) {
     if (x < 0 || y < 0 || x >= W || y >= H) continue;
     const i = y * W + x;
     if (d[2] <= 4 && SOL[st[i]]) continue;   // fans only blow through open cells
-    fan[i] = d[2]; dset[i] = d[3]; ddir[i] = d[4]; gate[i] = d[5]; dmat[i] = d[6] || 0; dtemp[i] = d[7] || 0; dcount[i] = 0;
+    fan[i] = d[2]; dset[i] = d[3]; ddir[i] = d[4]; gate[i] = d[5]; dmat[i] = d[6] || 0; dtemp[i] = d[7] || 0; dcount[i] = d[8] || 0; excess[i] = d[9] || 0; arc[i] = d[10] || 0;
   }
   const made = [];
   for (const p of clip.parts) {
     const under = [...bodies.values()];
     const rb = spawn(Uint8Array.from(p.occ), Float32Array.from(p.temps), p.w, p.h, p.ox, p.oy, p.R, (x0 + p.X) * S, (y0 + p.Y) * S, p.a, p.mat, 0, Float32Array.from(p.lats));
-    rb.sol = p.sol; rb.sx = p.sx; rb.layers = p.layers || 1;
+    rb.magnet = p.magnet || 0; rb.sol = p.sol; rb.sx = p.sx; rb.layers = p.layers || 1;
     const cover = coveredCells(rb);
     for (const o of under) if (cover.some(i => partCovers(o, i % W, (i / W) | 0))) letPass(rb.id, o.id);
     if (!placeBody(rb)) {

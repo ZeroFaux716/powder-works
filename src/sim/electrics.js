@@ -2,7 +2,9 @@
 import { DRAFT, GAS, H, LIQUID, N, NONE, NOTHING, P0, PART, SOL, STATIC, W } from './constants.js';
 import { MATS } from './materials.js';
 import { ACID_X, CPDI, FIRE, HYD, WALL } from './tables.js';
-import { CONTACT, DIR_STEP, ELECTRODE, G, HEATER, INJECTOR, INJ_UNITS, INVERTER, PLUG, PUMP, SENSE_C, SENSE_P, SENSE_T, SWITCH, VALVE, aux, clearCell, ddir, dset, eq, eseen, fan, gate, lat, life, lit, ox, st, stamp, swap, type, valveGate } from './grid.js';
+import { beginFields, sampleCoil, conducting, applyFields } from './magnetism.js';
+import { cables, branches, solvePower, volts, amps } from './power.js';
+import { arc, dcount, CABLE, POWER_PUMP, PICKUP, COIL, CONTACT, DIR_STEP, ELECTRODE, G, HEATER, INJECTOR, INJ_UNITS, INVERTER, PLUG, PUMP, SENSE_C, SENSE_P, SENSE_T, SWITCH, VALVE, aux, clearCell, ddir, dset, eq, eseen, fan, gate, lat, life, lit, ox, st, stamp, swap, type, valveGate } from './grid.js';
 import { NB, burn, swapTo } from './reactions.js';
 import { P, temp } from './flow.js';
 import { cur } from './world.js';
@@ -105,6 +107,7 @@ export let pgen = 0;
 export const pq = new Int32Array(N);
 export function pump(c) {
   const d = DIR_STEP[ddir[c] || 1], back = c - d, front = c + d;
+  if (Math.abs(d) === 1 && (c % W === 0 || c % W === W - 1)) return;
   if (back < 0 || front < 0 || back >= N || front >= N) return;
   for (let k = 0; k < dset[c]; k++) {
     const src = st[c] === LIQUID ? c : st[back] === LIQUID ? back : -1;
@@ -157,23 +160,40 @@ export function electrolyse(c) {
   }
 }
 export function electric() {
+  beginFields();
+  cables.length = branches.length = 0;
   egen++;
   // An inverter powers what is in front of it whenever what is behind it was not powered a moment ago.
   // (It reads the moment before, so one fed from its own output flips every frame.)
   invSeed.length = 0;
   for (let i = 0; i < N; i++) {
+    if (arc[i]) arc[i]--;
+    if (fan[i] === CABLE) cables.push(i);
+    else if (fan[i] > CABLE) branches.push(i);
+    if (fan[i] === PICKUP || fan[i] === COIL) sampleCoil(i);
     if (fan[i] === INVERTER) {
       const d = DIR_STEP[ddir[i] || 1], back = i - d, front = i + d;
       // (a cell before this one has already been counted down from 5 this frame)
-      if (back >= 0 && front >= 0 && back < N && front < N && lit[back] < (back < i ? 4 : 5) && fan[front] >= CONTACT && fan[front] !== INVERTER) invSeed.push(front);
+      if ((Math.abs(d) !== 1 || (i % W > 0 && i % W < W - 1)) && back >= 0 && front >= 0 && back < N && front < N && lit[back] < (back < i ? 4 : 5) && fan[front] >= CONTACT && fan[front] < CABLE && fan[front] !== INVERTER) invSeed.push(front);
     }
     if (lit[i]) lit[i]--;
+  }
+  solvePower(spark);
+  // A resistive drive supplies adjacent logic devices with a duty cycle
+  // proportional to absorbed power. Rated output is 0.25 sandbox watts.
+  for (const i of branches) if (fan[i] === POWER_PUMP) {
+    dcount[i] += Math.min(1,Math.abs(volts[i]*amps[i])/0.25);
+    if (dcount[i] < 1) continue;
+    dcount[i] -= 1;
+    for (const j of [i-1,i+1,i-W,i+W]) {
+      if (Math.abs(i%W-j%W)<=1 && fan[j]>=CONTACT && fan[j]<CABLE && fan[j]!==INVERTER) invSeed.push(j);
+    }
   }
   for (let q = 0; q < N + invSeed.length; q++) {
     const i = q < N ? q : invSeed[q - N];
     if (eseen[i] === egen) continue;
     const f = fan[i];
-    if (q < N && !((f === CONTACT && st[i] === PART) || (f === SWITCH && dset[i] > 0) || (f >= SENSE_T && f <= SENSE_C && sensed(i)))) continue;
+    if (q < N && !((f === PICKUP && conducting(i)) || (f === CONTACT && st[i] === PART) || (f === SWITCH && dset[i] > 0) || (f >= SENSE_T && f <= SENSE_C && sensed(i)))) continue;
     let head = 0, tail = 0, out = -1;
     injSrc.length = 0; injSeed.length = 0;
     eq[tail++] = i; eseen[i] = egen;
@@ -208,7 +228,7 @@ export function electric() {
         const nx = x + dx, ny = y + dy;
         if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
         const n = ny * W + nx;
-        if (eseen[n] !== egen && fan[n] >= CONTACT && fan[n] !== INVERTER) { eseen[n] = egen; eq[tail++] = n; }
+        if (eseen[n] !== egen && fan[n] >= CONTACT && fan[n] < CABLE && fan[n] !== INVERTER) { eseen[n] = egen; eq[tail++] = n; }
       }
     }
     if (out >= 0 && injSrc.length) {
@@ -219,6 +239,7 @@ export function electric() {
       inject(out, dset[out]);
     }
   }
+  applyFields();
   for (const c of pumpOn) pump(c);
   pumpOn.length = 0;
   // Valves are solid wall while unpowered and open while powered.

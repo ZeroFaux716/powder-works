@@ -15,6 +15,10 @@
   <div class="group">
     <label for="preset">Scene</label>
     <select id="preset">
+      <option value="transformer">Transformer</option>
+      <option value="overload">Overload &amp; arc</option>
+      <option value="alternator">Motor &amp; generator</option>
+      <option value="station">Engine pump station</option>
       <option value="engine">Two-stroke engine</option>
       <option value="crank">One-shot crank</option>
       <option value="chem">Chemistry bench</option>
@@ -58,6 +62,7 @@
     <button type="button" data-view="2" aria-pressed="false">Heat</button>
     <button type="button" data-view="3" aria-pressed="false">Flow</button>
     <button type="button" data-view="4" aria-pressed="false">Burnt gas</button>
+    <button type="button" data-view="5" aria-pressed="false">Magnetic field</button>
   </div>
   <div class="group">
     <span id="mode" class="chip" data-mode="build">Building</span>
@@ -80,6 +85,21 @@
       <button type="button" data-mat="wall" title="Wall (4)"><span class="sw" style="background:#6b727d"></span>Wall</button>
     </div>
     <div class="sep"></div>
+    <button type="button" data-tool="move" aria-pressed="false"><span class="sw glyph" aria-hidden="true">&#x2725;</span>Move<span class="key">M</span></button>
+    <div class="railTitle">POWER</div>
+    <button type="button" data-tool="cable" aria-pressed="false"><span class="powerIcon">━</span>Cable</button>
+    <button type="button" data-tool="thin" aria-pressed="false"><span class="powerIcon">─</span>Thin cable</button>
+    <button type="button" data-tool="core" aria-pressed="false"><span class="powerIcon">Fe</span>Iron core</button>
+    <button type="button" data-tool="battery" aria-pressed="false"><span class="powerIcon">±</span>Battery</button>
+    <button type="button" data-tool="ac" aria-pressed="false"><span class="powerIcon">∿</span>AC supply</button>
+    <button type="button" data-tool="breaker" aria-pressed="false"><span class="powerIcon">/</span>Breaker</button>
+    <button type="button" data-tool="resistor" aria-pressed="false"><span class="powerIcon">R</span>Resistor</button>
+    <button type="button" data-tool="capacitor" aria-pressed="false"><span class="powerIcon">C</span>Capacitor</button>
+    <button type="button" data-tool="inductor" aria-pressed="false"><span class="powerIcon">L</span>Inductor</button>
+    <button type="button" data-tool="winding" aria-pressed="false"><span class="powerIcon">W</span>Winding</button>
+    <button type="button" data-tool="powerpump" aria-pressed="false"><span class="powerIcon">D</span>Drive</button>
+    <button type="button" class="slim" data-tool="magnet" aria-pressed="false"><span class="sw" style="background:linear-gradient(90deg,#ff6565 50%,#609fff 50%)"></span>Magnet</button>
+    <div class="railTitle">SANDBOX</div>
     <button type="button" data-tool="brush" aria-pressed="false"><span class="sw glyph" aria-hidden="true">&#x25CF;</span>Brush<span class="key">B</span></button>
     <button type="button" data-tool="fire" aria-pressed="true"><span class="sw" style="background:#ff8a2a"></span>Fire<span class="key">5</span></button>
     <button type="button" data-tool="heat" aria-pressed="false"><span class="sw" style="background:#e0483c"></span>Heat<span class="key">H</span></button>
@@ -101,6 +121,9 @@
     <button type="button" class="slim" data-tool="heater" aria-pressed="false"><span class="sw" style="background:#d65c38"></span>Heater<span class="key">J</span></button>
     <button type="button" class="slim" data-tool="sensor" aria-pressed="false"><span class="sw" style="background:#4fd1c5"></span>Sensor<span class="key">Y</span></button>
     <button type="button" class="slim" data-tool="inverter" aria-pressed="false"><span class="sw" style="background:#c77dff"></span>Inverter<span class="key">U</span></button>
+
+    <button type="button" class="slim" data-tool="coil" aria-pressed="false"><span class="sw" style="background:#50dbdd"></span>Field coil</button>
+    <button type="button" class="slim" data-tool="pickup" aria-pressed="false" title="Induce voltage from a moving magnet"><span class="sw" style="background:#ff914d"></span>Pickup</button>
     <button type="button" class="slim" data-tool="pump" aria-pressed="false"><span class="sw" style="background:#3a7bd5"></span>Pump<span class="key">L</span></button>
     <button type="button" class="slim" data-tool="electrode" aria-pressed="false"><span class="sw" style="background:#c9d1d9"></span>Electrode<span class="key">Z</span></button>
     <button type="button" class="slim" data-tool="source" aria-pressed="false" title="Keeps making a material: the first thing that touches it, or one you pick"><span class="sw" style="background:#4fd08a"></span>Source</button>
@@ -110,7 +133,7 @@
     <div class="sep"></div>
     <button type="button" data-tool="part" aria-pressed="false"><span class="sw" id="partSw" style="background:#9fb3c8"></span>Part<span class="key">6</span></button>
     <button type="button" data-tool="block" aria-pressed="false"><span class="sw" id="blockSw" style="background:#9fb3c8"></span>Block<span class="key">7</span></button>
-    <button type="button" data-tool="move" aria-pressed="false"><span class="sw glyph" aria-hidden="true">&#x2725;</span>Move<span class="key">M</span></button>
+
     <button type="button" data-tool="select" aria-pressed="false" title="Drag a box, then Ctrl+C to copy, Ctrl+X to cut, Ctrl+V to paste"><span class="sw dashed" aria-hidden="true"></span>Select<span class="key">A</span></button>
     <div class="sep"></div>
     <button type="button" data-tool="hinge" aria-pressed="false"><span class="sw round" style="border-color:#f5d76e"></span>Hinge<span class="key">8</span></button>
@@ -128,6 +151,18 @@
   <div id="stage">
     <canvas id="view" width="240" height="150" aria-label="Simulation"></canvas>
     <canvas id="overlay" width="960" height="600" aria-hidden="true"></canvas>
+    <aside id="powerMeter" hidden>
+      <div><span>SHAFT SPEED</span><output id="shaftRPM"></output></div>
+      <div><span>GENERATOR</span><output id="genV"></output></div>
+      <div><span>LOAD CURRENT</span><output id="loadA"></output></div>
+      <div><span>LOAD POWER</span><output id="loadW"></output></div>
+    </aside>
+    <aside id="stationMeter" hidden>
+      <strong>PUMP STATION</strong>
+      <div>Induced <output id="voltage"></output></div>
+      <div>Pump <output id="pumpState"></output></div>
+      <div>Upper tank <output id="tankWater"></output></div>
+    </aside>
     <section id="palette" hidden aria-label="Materials">
       <div class="ins-head">
         <strong>Materials</strong>

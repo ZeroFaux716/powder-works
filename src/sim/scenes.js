@@ -3,18 +3,75 @@ import * as planck from 'planck';
 import { AMBIENT, GAS, H, N, POWDER, S, STATIC, W } from './constants.js';
 import { ID, MATS } from './materials.js';
 import { SOLIDST, stateAt } from './tables.js';
-import { CONTACT, DEV_DEFAULT, ELECTRODE, HEATER, INJECTOR, INJ_UNITS, INVERTER, PLUG, PUMP, SENSE_C, SENSE_T, SWITCH, VALVE, WIRE, clearCell, ddir, dset, fan, life, ox, st, type } from './grid.js';
+import { BATTERY, AC, BREAKER, CABLE, CAPACITOR, RESISTOR, WINDING, POWER_PUMP, CONTACT, DEV_DEFAULT, ELECTRODE, HEATER, INJECTOR, INJ_UNITS, INVERTER, PLUG, PUMP, SENSE_C, SENSE_T, SWITCH, VALVE, WIRE, clearCell, ddir, dset, fan, life, ox, st, type } from './grid.js';
 import { temp } from './flow.js';
 import { rebuildGround } from './parts.js';
-import { makeJoint, setSpring } from './joints.js';
+import { makeLink, makeJoint, setSpring } from './joints.js';
 import { clearAll } from './world.js';
 import { TRAYS, addBody, cellsDisc, cellsLine, cellsRect, fill, offCells } from './editing.js';
 
+function cable(x,y,X,Y) {
+  for (let a=Math.min(x,X);a<=Math.max(x,X);a++)
+    for (let b=Math.min(y,Y);b<=Math.max(y,Y);b++) fan[b*W+a] = CABLE;
+}
+function component(x,y,kind,value,dir=1) {
+  const i = y*W+x;
+  fan[i]=kind; ddir[i]=dir; dset[i]=value;
+}
 export function loadPreset(name) {
   clearAll();
   const V = planck.Vec2;
   fill(0, H - 4, W - 1, H - 1, 'wall');                 // ground
-  if (name === 'crank') {
+  const loop = (x1,x2) => {
+    cable(x1,42,x2,42); cable(x1,124,x2,124);
+    cable(x1,42,x1,124); cable(x2,42,x2,124);
+  };
+  if (name === 'transformer') {
+    // Two insulated circuits, linked only by the iron beneath the windings.
+    fill(89,56,151,111,'Fe');
+    fill(96,63,144,104,null);
+    loop(25,92); loop(148,215);
+    component(25,83,AC,12,4);
+    component(92,83,WINDING,10,4);
+    component(148,83,WINDING,20,4);
+    component(215,83,RESISTOR,50,4);
+    component(182,42,BREAKER,1);
+  } else if (name === 'overload') {
+    loop(24,100); loop(140,216);
+    component(24,83,BATTERY,12,4);
+    component(100,83,RESISTOR,1,4);
+    component(62,42,BREAKER,1);
+    // A light-gauge link over a catch tray.
+    dset[124*W+62]=1;
+    fill(50,141,74,142,'wall');
+    fill(50,137,51,140,'wall'); fill(73,137,74,140,'wall');
+    component(140,83,BATTERY,36,4);
+    component(216,83,RESISTOR,3,4);
+    component(178,42,BREAKER,1);
+    fan[124*W+178]=0;
+  } else if (name === 'alternator') {
+    // A split-phase AC motor belt-drives a separate generator.
+    const axle = x => {
+      const disc = addBody(cellsDisc(x,83,7));
+      disc.magnet = 1;
+      return makeJoint('hinge',disc,null,V(x*S,83*S));
+    };
+    const motor = axle(84), generator = axle(156);
+    makeLink('belt',motor,generator,1);
+    cable(24,51,84,51); cable(24,115,84,115);
+    cable(24,51,24,115); cable(84,51,84,115);
+    cable(55,51,55,83); cable(55,83,84,83);
+
+    component(24,83,AC,12,4);
+    component(55,66,CAPACITOR,50,4);
+    component(84,78,WINDING,10,4);
+    component(78,83,WINDING,10);
+    cable(156,51,216,51); cable(156,115,216,115);
+    cable(156,51,156,115); cable(216,51,216,115);
+    component(156,78,WINDING,10,4);
+    component(186,51,BREAKER,1);
+    component(216,83,RESISTOR,10,4);
+  } else if (name === 'crank') {
     fill(27, 93, 90, 95, 'wall');                       // barrel top
     fill(27, 112, 90, 114, 'wall');                     // barrel bottom
     fill(27, 96, 29, 111, 'wall');                      // closed end
@@ -30,7 +87,7 @@ export function loadPreset(name) {
     makeJoint('hinge', rod, wheel, V(pinX * S, pinY * S));
     makeJoint('hinge', rod, piston, V(48 * S, 104 * S));
     makeJoint('slider', piston, null, V(44 * S, 104 * S), V(1, 0));
-  } else if (name === 'engine') {
+  } else if (name === 'engine' || name === 'station') {
     // A uniflow two-stroke: a blower feeds air in through ports the piston uncovers at the bottom of its
     // stroke, and the burnt gas leaves through a valve in the head that a second contact holds open.
     const cx = 134, cy = 104;
@@ -87,6 +144,32 @@ export function loadPreset(name) {
     wheel.b.setAngularVelocity(9);                      // already turning, as if someone has just pulled the starter cord
     // a first charge of vapour so it fires on the first spark
     for (let y = 96; y <= 111; y++) for (let x = 30; x <= 39; x++) if ((x * 7 + y * 3) % 9 < 2) { const i = y * W + x; type[i] = ID.gasoline; st[i] = GAS; life[i] = INJ_UNITS; }
+    if (name === 'station') {
+      wheel.magnet = 1;
+      // Leave an air gap outside the exhaust contacts.
+      cable(155,110,216,110); cable(216,110,216,131);
+      cable(216,131,221,131); cable(221,131,221,141);
+      cable(155,141,221,141); cable(155,110,155,141);
+      component(156,110,WINDING,30);
+      component(220,131,POWER_PUMP,8);
+      component(186,110,BREAKER,1);
+      // Sump, check pump, riser and header tank with a gravity return.
+      fill(164, 97, 166, 137, 'wall');
+      fill(164, 136, 225, 138, 'wall');
+      fill(167, 109, 217, 135, 'water');
+      fill(218, 36, 221, 131, 'wall');
+      fill(224, 30, 225, 135, 'wall');
+      fill(164, 28, 166, 60, 'wall');
+      fill(164, 59, 221, 61, 'wall');
+      fill(164, 28, 225, 29, 'wall');
+      fill(178, 59, 181, 61, null);
+      fill(176, 62, 177, 72, 'wall');
+      fill(182, 62, 183, 72, 'wall');
+      for (let y = 132; y <= 135; y++) {
+        fan[y * W + 220] = PUMP;
+        ddir[y * W + 220] = 1;
+      }
+    }
   } else if (name === 'cylinder') {
     fill(27, 93, 150, 95, 'wall');                      // barrel top
     fill(27, 112, 150, 114, 'wall');                    // barrel bottom
